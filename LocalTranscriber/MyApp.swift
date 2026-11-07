@@ -44,18 +44,35 @@ import SwiftUI
         // The compact title bar shows the window's context (ContentView.contextTitle).
         .windowToolbarStyle(.unifiedCompact)
         .commands {
-            // The window has no text field, so the standard Paste is always
-            // disabled and would swallow ⌘V. This Paste adds a copied YouTube
-            // link or media file instead; Copy keeps working for selectable text.
+            // The standard Paste would be disabled almost everywhere and swallow
+            // ⌘V. This Paste adds a copied YouTube link or media file, except in a
+            // text field being edited (Review's search, a rename), which gets the
+            // ordinary text Paste, Cut and Select All. Copy works for selectable text.
             CommandGroup(replacing: .pasteboard) {
+                Button("Cut") {
+                    NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("x")
+
                 Button("Copy") {
                     NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
                 }
                 .keyboardShortcut("c")
 
-                Button("Paste") { pasteLinks?() }
-                    .keyboardShortcut("v")
-                    .disabled(pasteLinks == nil)
+                Button("Paste") {
+                    if Self.isEditingText {
+                        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+                    } else {
+                        pasteLinks?()
+                    }
+                }
+                .keyboardShortcut("v")
+                .disabled(pasteLinks == nil)
+
+                Button("Select All") {
+                    NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("a")
             }
 
             // Looks for transcripts in the output folder again (also automatic
@@ -97,5 +114,10 @@ import SwiftUI
         Settings {
             SettingsView(destination: destination, page: $settingsPage)
         }
+    }
+
+    // A text field has keyboard focus: its field editor is the key window's first responder.
+    private static var isEditingText: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable == true
     }
 }
