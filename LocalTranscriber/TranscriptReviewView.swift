@@ -28,6 +28,12 @@ struct TranscriptReviewView: View {
     @State private var visibleLines = VisibleLines()
     @State private var scrubbing = false
     @State private var scrubTime = 0.0
+    // In-transcript search (LTR-79): held in memory only, never written anywhere.
+    @State private var query = ""
+    @State private var matches: [TranscriptSearch.Match] = []
+    @State private var matchRanges: [Int: [Range<String.Index>]] = [:]
+    @State private var currentMatch: Int?
+    @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -65,6 +71,7 @@ struct TranscriptReviewView: View {
         // Reloads when another transcript is chosen or the file changed on disk, not
         // when only its library state (pinned, archived) changed: that must not stop playback.
         .task(id: ReloadKey(url: item.markdownURL, savedAt: item.savedAt)) { await load() }
+        .onChange(of: query) { updateMatches() }
     }
 
     private var loaded: TranscriptReview? {
@@ -153,65 +160,205 @@ struct TranscriptReviewView: View {
                 .padding(24)
         case .loaded(let review):
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        switch review.body {
-                        case .timed(let lines):
-                            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                                TimedLineRow(
-                                    line: line,
-                                    isActive: ownsPlayer && player.activeLine == index,
-                                    canSeek: canSeek && line.start != nil,
-                                    onSeek: { seek(to: line, proxy: proxy) }
-                                )
-                                .id(index)
-                                .onScrollVisibilityChange(threshold: 0.5) { visible in
-                                    noteVisibility(of: index, visible)
+                VStack(spacing: 10) {
+                    searchBar(proxy: proxy)
+
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            switch review.body {
+                            case .timed(let lines):
+                                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                                    TimedLineRow(
+                                        line: line,
+                                        text: highlighted(line.text, row: index),
+                                        isActive: ownsPlayer && player.activeLine == index,
+                                        canSeek: canSeek && line.start != nil,
+                                        onSeek: { seek(to: line, proxy: proxy) }
+                                    )
+                                    .id(index)
+                                    .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                        noteVisibility(of: index, visible)
+                                    }
+                                }
+                            case .markdown(let blocks):
+                                if blocks.isEmpty {
+                                    emptyTranscript
+                                }
+                                ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                                    MarkdownBlockRow(block: block, text: highlighted(block.text, row: index))
+                                        .id(index)
                                 }
                             }
-                        case .markdown(let blocks):
-                            if blocks.isEmpty {
-                                emptyTranscript
-                            }
-                            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                                MarkdownBlockRow(block: block)
-                            }
                         }
+                        .padding(12)
                     }
-                    .padding(12)
-                }
-                // A phase of .interacting or .decelerating is the user's own scrolling;
-                // scrollTo from here reports .animating (or nothing), so it never
-                // turns follow-along off by mistake.
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting || phase == .decelerating { following = false }
-                }
-                .onChange(of: player.activeLine) { _, line in
-                    visibilityChanged()
-                    if following, player.isPlaying, let line { scroll(to: line, proxy: proxy) }
-                }
-                .onChange(of: player.isPlaying) { _, playing in
-                    if playing { following = true }
-                }
-                .background(Theme.raised)
-                .surface()
-                .overlay(alignment: .bottom) {
-                    if showsJump {
-                        Button {
-                            following = true
-                            if let line = player.activeLine { scroll(to: line, proxy: proxy) }
-                        } label: {
-                            Label("Jump to Playing", systemImage: "arrow.down.to.line")
+                    // A phase of .interacting or .decelerating is the user's own scrolling;
+                    // scrollTo from here reports .animating (or nothing), so it never
+                    // turns follow-along off by mistake.
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting || phase == .decelerating { following = false }
+                    }
+                    .onChange(of: player.activeLine) { _, line in
+                        visibilityChanged()
+                        if following, player.isPlaying, let line { scroll(to: line, proxy: proxy) }
+                    }
+                    .onChange(of: player.isPlaying) { _, playing in
+                        if playing { following = true }
+                    }
+                    .background(Theme.raised)
+                    .surface()
+                    .overlay(alignment: .bottom) {
+                        if showsJump {
+                            Button {
+                                following = true
+                                if let line = player.activeLine { scroll(to: line, proxy: proxy) }
+                            } label: {
+                                Label("Jump to Playing", systemImage: "arrow.down.to.line")
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.bordered)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.bottom, 10)
+                            .help("Scroll to the line being played and follow it again")
                         }
-                        .controlSize(.small)
-                        .buttonStyle(.bordered)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(.bottom, 10)
-                        .help("Scroll to the line being played and follow it again")
                     }
                 }
             }
         }
+    }
+
+    // MARK: search
+
+    // A field above the transcript, the match count, and previous and next.
+    // Typing only highlights and counts, so playback and follow-along carry on;
+    // Return or ⌘G moves to the next match, ⇧⌘G to the previous one (both wrap),
+    // ⌘F puts the cursor in the field and Escape clears it.
+    private func searchBar(proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                // Also the ⌘F target; hidden from VoiceOver, which reaches the field itself.
+                Button {
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .keyboardShortcut("f")
+                .help("Search this transcript (⌘F)")
+                .accessibilityHidden(true)
+
+                TextField("Search transcript", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit { selectMatch(forward: true, proxy: proxy) }
+                    .onExitCommand { query = "" }
+                    .accessibilityLabel("Search transcript")
+
+                if !isBlank(query) {
+                    Text(TranscriptSearch.status(count: matches.count, current: currentMatch))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityLabel("Matches")
+                        .accessibilityValue(TranscriptSearch.status(count: matches.count, current: currentMatch))
+                }
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Clear the search (Escape)")
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Theme.raised)
+            .surface()
+
+            Button {
+                selectMatch(forward: false, proxy: proxy)
+            } label: {
+                Image(systemName: "chevron.up").frame(width: 14, height: 14)
+            }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+            .disabled(matches.isEmpty)
+            .help("Previous match (⇧⌘G)")
+            .accessibilityLabel("Previous match")
+
+            Button {
+                selectMatch(forward: true, proxy: proxy)
+            } label: {
+                Image(systemName: "chevron.down").frame(width: 14, height: 14)
+            }
+            .keyboardShortcut("g", modifiers: .command)
+            .disabled(matches.isEmpty)
+            .help("Next match (⌘G)")
+            .accessibilityLabel("Next match")
+        }
+    }
+
+    private func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+
+    // The texts the rows show, in the order they are shown.
+    private func rowTexts(_ review: TranscriptReview) -> [String] {
+        switch review.body {
+        case .timed(let lines): lines.map(\.text)
+        case .markdown(let blocks): blocks.map(\.text)
+        }
+    }
+
+    private func updateMatches() {
+        matches = loaded.map { TranscriptSearch.matches(of: query, in: rowTexts($0)) } ?? []
+        matchRanges = Dictionary(grouping: matches, by: \.row).mapValues { $0.map(\.range) }
+        currentMatch = nil
+        if !isBlank(query) { announce() }
+    }
+
+    // Selecting a result: scroll to its row and, when the audio is ready and the line
+    // has a time, move the playhead to the line's start. Playing or paused stays as it
+    // was; when the playhead moved, follow-along keeps the match's line in view.
+    private func selectMatch(forward: Bool, proxy: ScrollViewProxy) {
+        guard let next = TranscriptSearch.step(from: currentMatch, forward: forward, count: matches.count) else { return }
+        currentMatch = next
+        let row = matches[next].row
+        if case .timed(let lines)? = loaded?.body, canSeek, lines.indices.contains(row),
+           let target = LineTimeline.seekTarget(for: lines[row], audioDuration: player.duration) {
+            player.seek(to: target)
+            following = true
+        } else {
+            // Following would pull the view back to the playing line.
+            following = false
+        }
+        scroll(to: row, proxy: proxy)
+        announce()
+    }
+
+    private func announce() {
+        AccessibilityNotification.Announcement(TranscriptSearch.status(count: matches.count, current: currentMatch)).post()
+    }
+
+    // The row's text with every match tinted and the current one marked strongest.
+    private func highlighted(_ text: String, row: Int) -> AttributedString? {
+        guard let ranges = matchRanges[row] else { return nil }
+        let current = currentMatch.flatMap { matches.indices.contains($0) && matches[$0].row == row ? matches[$0].range : nil }
+        let find = Color(nsColor: .findHighlightColor)
+        var attributed = AttributedString(text)
+        for range in ranges {
+            guard let span = Range<AttributedString.Index>(range, in: attributed) else { continue }
+            if range == current {
+                attributed[span].backgroundColor = find
+                attributed[span].foregroundColor = .black
+            } else {
+                attributed[span].backgroundColor = find.opacity(0.35)
+            }
+        }
+        return attributed
     }
 
     // MARK: audio
@@ -361,6 +508,7 @@ struct TranscriptReviewView: View {
 
     private func load() async {
         phase = .loading
+        updateMatches()
         copied = false
         copyFailed = false
         let item = item
@@ -372,6 +520,8 @@ struct TranscriptReviewView: View {
         switch result {
         case .success(let review):
             phase = .loaded(review)
+            // A query typed earlier stays and is matched against this transcript.
+            updateMatches()
             following = true
             visibleLines.rows.removeAll()
             // Only valid, matching timing makes lines seekable; otherwise audio (if any)
@@ -389,6 +539,8 @@ struct TranscriptReviewView: View {
 // from there), then the text. The active line is marked with the system accent.
 private struct TimedLineRow: View {
     let line: ReviewLine
+    // The text with search highlights; nil when the line has no match.
+    let text: AttributedString?
     let isActive: Bool
     let canSeek: Bool
     let onSeek: () -> Void
@@ -416,7 +568,7 @@ private struct TimedLineRow: View {
                     .frame(width: 52, alignment: .trailing)
                     .accessibilityHidden(time == nil)
             }
-            Text(line.text)
+            Text(text ?? AttributedString(line.text))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -453,6 +605,8 @@ private final class VisibleLines {
 // sentence time.
 private struct MarkdownBlockRow: View {
     let block: TranscriptMarkdown.Block
+    // The text with search highlights; nil when the block has no match.
+    let text: AttributedString?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -463,7 +617,7 @@ private struct MarkdownBlockRow: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if !block.text.isEmpty {
-                Text(block.text)
+                Text(text ?? AttributedString(block.text))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

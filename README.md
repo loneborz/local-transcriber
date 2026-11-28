@@ -108,6 +108,8 @@ Each new transcript also gets a `Name.timing.json` next to its Markdown (`transc
 
 When the recording sits next to its transcript, a player appears. Click a timestamp or any timed line to jump there and play. The current line is highlighted, the view follows it, and Jump to Playing takes you back if you scroll away. The audio is the file named by the transcript's `Source` line in the same folder (or `audio.m4a` in a source package folder), and its duration has to match the transcript's to within a second. Audio imported from somewhere else, and YouTube transcripts saved without their audio, open for reading without a player. Jump positions are only as exact as the recognizer's timing.
 
+Builds after v0.9.0 can search the transcript you're reading. Type in the field above it (⌘F puts the cursor there) to highlight every match, ignoring case, with the number of matches beside the field. Return or ⌘G goes to the next match and ⇧⌘G to the previous one, wrapping around at the end. Going to a match scrolls to it and, when the audio is loaded, moves playback to the start of that line without pausing or starting it. Escape or the clear button ends the search. Typing doesn't move playback or the view. The search covers only the open transcript and is never saved: no index, no history, and the files aren't touched.
+
 ## Privacy
 
 Transcription never leaves your Mac. So do extraction, recording, and reading and writing transcripts. The app uses the network in two places: to download a YouTube link's audio, and for Apple's language assets, which macOS manages. The in-development Whisper engine adds a third, only when you click Download in Settings › Models: the Whisper model download. Recognition itself, with either engine, uses no network. A YouTube download is temporary and is deleted when the job ends, and any leftovers are swept at the next launch. The exception is a source package: the audio is copied into the package folder first, and that `audio.m4a` stays next to the transcript on purpose.
@@ -123,7 +125,7 @@ YouTube audio is fetched by a small helper bundled in the app: a pinned [yt-dlp]
 - The microphone is the system default input. Closing or quitting asks before it ends a recording, and a saved recording without a transcript is offered again at the next launch, but a recording is not recovered after a crash or a force quit, and quitting while a file is transcribing loses that job (files you added but had not started are forgotten; their originals are not touched).
 - A failed write of a source package has been tested only for failure at folder creation, not later in the write.
 
-The app does not summarize, search, edit or correct transcripts, and it has no cloud transcription or accounts. The in-development Whisper engine uses one fixed model; there is no model picker.
+The app does not summarize, edit or correct transcripts, it does not search across transcripts (builds after v0.9.0 search only within the open one), and it has no cloud transcription or accounts. The in-development Whisper engine uses one fixed model; there is no model picker.
 
 ## Build and run
 
