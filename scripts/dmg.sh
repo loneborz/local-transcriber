@@ -5,14 +5,14 @@
 #   TEAM_ID=<team ID> NOTARY_PROFILE=<keychain profile> scripts/dmg.sh
 #
 # Same credentials as release.sh; none live in this repository. The DMG holds only
-# "Local Transcriber.app" and an Applications shortcut. Apple Silicon only.
-# Results: build/dist/LocalTranscriber-<version>.dmg and its .sha256 file.
+# "LocalScript.app" and an Applications shortcut. Apple Silicon only.
+# Results: build/dist/LocalScript-<version>.dmg and its .sha256 file.
 set -euo pipefail
 : "${TEAM_ID:?set TEAM_ID to your Apple Developer team ID}"
 : "${NOTARY_PROFILE:?set NOTARY_PROFILE to a notarytool keychain profile name}"
 
 cd "$(dirname "$0")/.."
-APP="build/release/LocalTranscriber.xcarchive/Products/Applications/LocalTranscriber.app"
+APP="build/release/LocalTranscriber.xcarchive/Products/Applications/LocalScript.app"
 fail() { echo "error: $*" >&2; exit 1; }
 
 # The app must be the finished, stapled release app.
@@ -26,19 +26,19 @@ spctl --assess --type execute "$APP" || fail "Gatekeeper rejects the app"
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
 OUT="build/dist"
-DMG="$OUT/LocalTranscriber-$VERSION.dmg"
-echo "Packaging LocalTranscriber $VERSION ($BUILD)"
+DMG="$OUT/LocalScript-$VERSION.dmg"
+echo "Packaging LocalScript $VERSION ($BUILD)"
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-ditto "$APP" "$STAGE/Local Transcriber.app"
+ditto "$APP" "$STAGE/LocalScript.app"
 ln -s /Applications "$STAGE/Applications"
-[ "$(ls -A "$STAGE" | tr '\n' '|')" = "Applications|Local Transcriber.app|" ] || fail "unexpected staging contents"
+[ "$(ls -A "$STAGE" | tr '\n' '|')" = "Applications|LocalScript.app|" ] || fail "unexpected staging contents"
 [ -z "$(find "$STAGE/" \( -name .DS_Store -o -name __pycache__ \))" ] || fail ".DS_Store or __pycache__ in app"
 
 mkdir -p "$OUT"
 rm -f "$DMG" "$DMG.sha256"
-hdiutil create -volname "Local Transcriber" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+hdiutil create -volname "LocalScript" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' "/Developer ID Application: .*\\($TEAM_ID\\)/{print \$2; exit}")
 [ -n "$IDENTITY" ] || fail "no Developer ID Application identity for team $TEAM_ID"
 codesign --sign "$IDENTITY" --timestamp --verbose "$DMG"

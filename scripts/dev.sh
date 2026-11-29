@@ -1,10 +1,10 @@
 #!/bin/bash
-# Builds the development app "Local Transcriber Dev" (Debug configuration,
+# Builds the development app "LocalScript Dev" (Debug configuration,
 # bundle id nl.wavesweb.LocalTranscriberDev, signed with Apple Development).
 #
 #   scripts/dev.sh        build only; leaves no Launch Services registration behind
 #   scripts/dev.sh run    also replaces the one canonical dev app and launches it:
-#                         ~/Applications/Local Transcriber Dev.app
+#                         ~/Applications/LocalScript Dev.app
 #
 # xcodebuild registers every product it builds with Launch Services, and macOS
 # re-registers any app that Spotlight has indexed. So the build goes to a
@@ -14,8 +14,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DD="$HOME/Library/Developer/Xcode/DerivedData/LocalTranscriberDev-$(pwd -P | shasum | cut -c1-12).noindex"
-APP="$DD/Build/Products/Debug/LocalTranscriberDev.app"
-DEV="$HOME/Applications/Local Transcriber Dev.app"
+APP="$DD/Build/Products/Debug/LocalScript Dev.app"
+DEV="$HOME/Applications/LocalScript Dev.app"
 LOCK="$HOME/Library/Caches/LocalTranscriberDev.run.lock"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
