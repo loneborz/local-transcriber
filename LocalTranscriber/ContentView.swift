@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 extension FocusedValues {
     @Entry var pasteLinks: WindowAction?
+    // Add Bookmark (⌘B) for this window's recording, present only while Mark is available (LTR-36).
+    @Entry var addBookmark: WindowAction?
     @Entry var refreshTranscripts: WindowAction?
     @Entry var libraryCommands: LibraryCommands?
 }
@@ -117,6 +119,7 @@ struct ContentView: View {
             isTargeted = targeted
         }
         .focusedSceneValue(\.pasteLinks, WindowAction(window: windowID, perform: pasteFromClipboard))
+        .focusedSceneValue(\.addBookmark, bookmarkCommand)
         .focusedSceneValue(\.refreshTranscripts, WindowAction(window: windowID) { refreshLibrary() })
         .focusedSceneValue(\.libraryCommands, LibraryCommands(
             window: windowID, selected: selectedTranscript, canCreateFolder: destination.isReady, request: handle))
@@ -324,6 +327,13 @@ struct ContentView: View {
         }
     }
 
+    // ⌘B in the menu reaches this window's recorder only while Mark is available.
+    private var bookmarkCommand: WindowAction? {
+        guard recorder.canMark else { return nil }
+        let recorder = recorder
+        return WindowAction(window: windowID) { recorder.addBookmark() }
+    }
+
     private var processingActions: ProcessingActions {
         ProcessingActions(
             save: { job in
@@ -415,7 +425,7 @@ struct ContentView: View {
     }
 
     private var hasMessages: Bool {
-        recorder.silenceWarning != nil || recorder.interruption != nil || recorder.error != nil || recorder.unsavedRecording != nil || notice != nil
+        recorder.silenceWarning != nil || recorder.lastBookmark != nil || recorder.interruption != nil || recorder.error != nil || recorder.unsavedRecording != nil || notice != nil
     }
 
     // Recorder messages and the notice read as one group below the inputs.
@@ -689,6 +699,23 @@ struct ContentView: View {
                 Text(since, style: .timer)
                     .font(.body.monospacedDigit())
                     .fixedSize()
+                // One Mark control (LTR-36); ⌘B is the Add Bookmark menu command.
+                Button {
+                    recorder.addBookmark()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: recorder.lastBookmark == nil ? "bookmark" : "bookmark.fill")
+                        if let count = recorder.bookmarks?.bookmarks.count, count > 0 {
+                            Text("\(count)").monospacedDigit()
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .fixedSize()
+                .disabled(!recorder.canMark)
+                .help("Add Bookmark (⌘B)")
+                .accessibilityLabel("Add Bookmark")
+                .accessibilityValue(recorder.lastBookmark?.label ?? "")
                 Button {
                     Task { await recorder.stop() }
                 } label: {
@@ -717,6 +744,12 @@ struct ContentView: View {
             Text(warning)
                 .font(.caption)
                 .foregroundStyle(.orange)
+        }
+
+        if let bookmark = recorder.lastBookmark {
+            Text(bookmark.label)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
 
         if let interruption = recorder.interruption {

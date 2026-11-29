@@ -16,6 +16,9 @@ nonisolated enum StagedRecording {
         var schemaVersion = 1
         var baseName: String
         var startedAt: Date
+        // The recording's identity, also written into bookmarks.json (LTR-36).
+        // Optional so files written before LTR-36 still read.
+        var recordingID: UUID?
     }
 
     static func write(_ info: Info, in folder: URL) throws {

@@ -38,6 +38,7 @@ import SwiftUI
     @NSApplicationDelegateAdaptor(QuitGuard.self) private var quitGuard
 
     @FocusedValue(\.pasteLinks) private var pasteLinks
+    @FocusedValue(\.addBookmark) private var addBookmark
     @FocusedValue(\.refreshTranscripts) private var refreshTranscripts
     @FocusedValue(\.libraryCommands) private var library
 
@@ -52,6 +53,13 @@ import SwiftUI
             // ⌘V. This Paste adds a copied YouTube link or media file, except in a
             // text field being edited (Review's search, a rename), which gets the
             // ordinary text Paste, Cut and Select All. Copy works for selectable text.
+            // A numbered bookmark at this instant of the window's recording (LTR-36).
+            CommandGroup(after: .newItem) {
+                Button("Add Bookmark") { addBookmark?() }
+                    .keyboardShortcut("b")
+                    .disabled(addBookmark == nil)
+            }
+
             CommandGroup(replacing: .pasteboard) {
                 Button("Cut") {
                     NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
