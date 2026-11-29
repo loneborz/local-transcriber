@@ -113,7 +113,7 @@ enum RecordingRecovery {
             let names = recovered.map { "“\($0.deletingPathExtension().lastPathComponent)”" }.joined(separator: ", ")
             let alert = NSAlert()
             alert.messageText = recovered.count == 1 ? "A recording was recovered" : "\(recovered.count) recordings were recovered"
-            alert.informativeText = "Local Transcriber ended while recording. What was captured is saved in your library as \(names), marked incomplete: the last seconds may be missing. Choose its language to transcribe it."
+            alert.informativeText = "LocalScript ended while recording. What was captured is saved in your library as \(names), marked incomplete: the last seconds may be missing. Choose its language to transcribe it."
             alert.addButton(withTitle: "OK")
             alert.addButton(withTitle: "Show in Finder")
             if alert.runModal() == .alertSecondButtonReturn {

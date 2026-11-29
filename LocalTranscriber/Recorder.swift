@@ -18,9 +18,9 @@ enum RecorderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .microphoneDenied:
-            "Local Transcriber isn’t allowed to use the microphone. Turn it on in System Settings › Privacy & Security › Microphone."
+            "LocalScript isn’t allowed to use the microphone. Turn it on in System Settings › Privacy & Security › Microphone."
         case .screenCaptureDenied:
-            "Local Transcriber isn’t allowed to record app audio. Turn it on in System Settings › Privacy & Security › Screen & System Audio Recording."
+            "LocalScript isn’t allowed to record app audio. Turn it on in System Settings › Privacy & Security › Screen & System Audio Recording."
         case .appNotCapturable(let name):
             "\(name) can’t be recorded right now. Make sure it is running and has a window open."
         case .noDisplay: "No display is available for capturing app audio."

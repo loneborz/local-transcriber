@@ -1038,10 +1038,10 @@ private struct BrandMark: View {
     }
 }
 
-// "Media in. Markdown out." with the one serif italic word.
+// "Voice in. Text out." with the one serif italic word (doc-3 Addendum 15).
 private struct BrandLine: View {
     var body: some View {
-        Text("Media in. \(Text("Markdown").font(.custom("Georgia-Italic", size: 18)).foregroundStyle(Theme.emphasis)) out.")
+        Text("Voice in. \(Text("Text").font(.custom("Georgia-Italic", size: 18)).foregroundStyle(Theme.emphasis)) out.")
             .font(.title3.bold())
             .tracking(-0.3)
     }
@@ -1144,7 +1144,7 @@ private struct LibraryPromptModifier: ViewModifier {
         case .folderNeedsReview(_, let names):
             let shown = names.prefix(4).map { "“\($0)”" }.joined(separator: ", ")
             let more = names.count > 4 ? " and \(names.count - 4) more" : ""
-            return "It contains items Local Transcriber didn’t create: \(shown)\(more). Nothing was moved. Look through the folder in Finder first."
+            return "It contains items LocalScript didn’t create: \(shown)\(more). Nothing was moved. Look through the folder in Finder first."
         case .discardUnsaved(let job):
             return "“\(job.displayName)” was transcribed but not saved. Use Save Transcript… to keep it; dismissing it loses the transcript."
         case .failure(_, let reason): return reason

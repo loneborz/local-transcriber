@@ -64,14 +64,14 @@ private enum CloseGuardAlert {
 
     static func busy(_ protection: Recorder.Protection, quitting: Bool) -> NSAlert {
         let what = protection == .starting ? "The recording is starting." : "The recording is being saved."
-        return make(what, "Try again in a moment. \(quitting ? "Local Transcriber stays open" : "The window stays open") until it is done.", ["OK"])
+        return make(what, "Try again in a moment. \(quitting ? "LocalScript stays open" : "The window stays open") until it is done.", ["OK"])
     }
 
     static func unsaved(quitting: Bool) -> NSAlert {
         let alert = make(
             "The recording isn’t saved",
             quitting
-                ? "Local Transcriber can’t quit until the recording is saved in your output folder. Choose a folder to save it; transcription will not start."
+                ? "LocalScript can’t quit until the recording is saved in your output folder. Choose a folder to save it; transcription will not start."
                 : "This window can’t close until the recording is saved in your output folder. Choose a folder to save it.",
             ["Choose Folder and Save…", "Keep Window Open"])
         alert.buttons[0].keyEquivalent = "\r"
@@ -86,7 +86,7 @@ private enum CloseGuardAlert {
         let path = staging.path
         let alert = make(
             "The recording failed",
-            "Part of it may remain in \(path), but Local Transcriber can’t save it from here. \(quitting ? "Quitting" : "Closing the window") now leaves it there; the next time Local Transcriber opens, it recovers any playable audio from it.",
+            "Part of it may remain in \(path), but LocalScript can’t save it from here. \(quitting ? "Quitting" : "Closing the window") now leaves it there; the next time LocalScript opens, it recovers any playable audio from it.",
             ["Keep Window Open", "Show in Finder", quitting ? "Quit Anyway" : "Close Anyway"])
         alert.buttons[0].keyEquivalent = "\r"
         escapeKeeps(alert, .alertFirstButtonReturn)
@@ -97,7 +97,7 @@ private enum CloseGuardAlert {
     static func transcribing() -> NSAlert {
         let alert = make(
             "Transcription in progress",
-            "Quitting now stops it, and nothing is saved. A recording stays in your library and asks for its language the next time Local Transcriber opens; an imported file or link has to be added again.",
+            "Quitting now stops it, and nothing is saved. A recording stays in your library and asks for its language the next time LocalScript opens; an imported file has to be added again.",
             ["Keep Transcribing", "Quit"])
         alert.buttons[0].keyEquivalent = "\r"
         escapeKeeps(alert, .alertFirstButtonReturn)
@@ -115,7 +115,7 @@ private enum CloseGuardAlert {
         let path = (audio.path as NSString).abbreviatingWithTildeInPath
         let alert = make(
             "Recording saved",
-            "Saved to \(path). It was not transcribed; Local Transcriber asks for its language the next time it opens.",
+            "Saved to \(path). It was not transcribed; LocalScript asks for its language the next time it opens.",
             ["Quit", "Show in Finder and Quit"])
         alert.buttons[0].keyEquivalent = "\r"
         return alert

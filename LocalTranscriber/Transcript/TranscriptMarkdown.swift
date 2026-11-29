@@ -1,8 +1,9 @@
 import Foundation
 
 // What the header of a Markdown file written by TranscriptMarkdownRenderer says.
-// This is how the library tells a Local Transcriber transcript from any other
-// Markdown file: an `**Engine:**` line naming a known engine plus a `## Transcript`
+// This is how the library tells one of the app's transcripts from any other
+// Markdown file (written as Local Transcriber or LocalScript alike; no app name
+// is part of the format, doc-3 Addendum 15): an `**Engine:**` line naming a known engine plus a `## Transcript`
 // section. Nothing here writes or rewrites a file.
 nonisolated struct TranscriptHeader: Equatable, Sendable {
     var title: String
@@ -32,7 +33,7 @@ nonisolated enum TranscriptMarkdown {
         var blocks: [Block]
     }
 
-    // Nil unless the text is a Local Transcriber transcript. A leading YAML block
+    // Nil unless the text is one of the app's transcripts. A leading YAML block
     // (`---` … `---`) is skipped, so front matter added later does not hide a
     // transcript. Works on a prefix of a file too; the blocks are then partial.
     static func parse(_ text: String) -> Parsed? {
