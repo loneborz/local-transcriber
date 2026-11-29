@@ -189,6 +189,35 @@ nonisolated enum LibraryOperations {
         try trasher(folder.url)
     }
 
+    // MARK: a recording without a transcript (LTR-91)
+
+    // Remove: the recording is no longer offered for transcription. Only its
+    // entry.json changes; the audio stays where it is.
+    static func dismissRecording(at folder: URL) throws {
+        guard isDirectory(folder) else { throw LibraryError.missing(folder.lastPathComponent) }
+        try EntryMetadata.update(in: folder) { $0.dismissed = true }
+    }
+
+    // Moves a recording entry the app created to the Trash: a folder with a valid
+    // entry.json, no transcript, and nothing but entry.json, bookmarks.json and audio.
+    // Anything else in it refuses the move, and a failure deletes nothing.
+    static func trashRecording(
+        at folder: URL,
+        using trasher: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) throws {
+        let name = folder.lastPathComponent
+        guard isDirectory(folder) else { throw LibraryError.missing(name) }
+        guard case .incomplete = LibraryScanner.entryFolder(at: folder, group: nil),
+              EntryMetadata.read(in: folder).metadata != nil else { throw LibraryError.notARecording(name) }
+        for child in try contents(of: folder) {
+            let file = child.lastPathComponent
+            let known = file == ".DS_Store" || file == EntryMetadata.fileName || file == BookmarksFile.fileName
+                || AudioResolution.supportedExtensions.contains((file as NSString).pathExtension.lowercased())
+            if !known || isDirectory(child) { throw LibraryError.folderHasOtherFiles(name) }
+        }
+        try trasher(folder)
+    }
+
     // MARK: managing an entry
 
     static func setPinned(_ item: LibraryTranscript, _ pinned: Bool) throws -> LibraryTranscript {

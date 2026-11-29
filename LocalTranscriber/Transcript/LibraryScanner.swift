@@ -113,7 +113,8 @@ nonisolated struct UntranscribedRecording: Equatable, Sendable {
 // holds a v0.6.x `transcript.md`, or when it holds a valid `<folder>.md`. A folder
 // with `entry.json` but no valid Markdown is an incomplete entry (a recording that
 // is not transcribed yet): it is not a transcript, but one that holds its recording
-// is listed as untranscribed. Every other folder is an organization folder.
+// is listed as untranscribed unless its `entry.json` says it was dismissed. Every
+// other folder is an organization folder.
 nonisolated enum LibraryScanner {
     // The header of a transcript is a few hundred bytes; the file name caps the title.
     static let headerBytes = 16 * 1024
@@ -168,10 +169,13 @@ nonisolated enum LibraryScanner {
             switch entryFolder(at: url, group: group) {
             case .entry(let item): listing.items.append(item)
             case .incomplete:
+                // A recording the user removed from the queue is not offered again (LTR-91).
+                let metadata = EntryMetadata.read(in: url).metadata
                 let audio = url.appendingPathComponent(url.lastPathComponent + ".m4a")
-                if (try? audio.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                if metadata?.dismissed != true,
+                   (try? audio.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
                     listing.untranscribed.append(UntranscribedRecording(
-                        folder: url, audio: audio, createdAt: EntryMetadata.read(in: url).metadata?.createdAt))
+                        folder: url, audio: audio, createdAt: metadata?.createdAt))
                 }
             case .notAnEntry:
                 guard group == nil else { return }
