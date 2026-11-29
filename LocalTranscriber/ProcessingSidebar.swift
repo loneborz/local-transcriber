@@ -116,7 +116,7 @@ private struct ProcessingRow: View {
     @ViewBuilder
     private var progress: some View {
         switch job.state {
-        case .downloading, .transcribing:
+        case .transcribing:
             if let progress = job.progress {
                 ProgressView(value: progress.coverage)
                     .controlSize(.small)
@@ -155,7 +155,6 @@ private struct ProcessingRow: View {
         if job.cancelRequested && job.status == .running { return "Cancelling…" }
         return switch job.state {
         case .waiting: "Waiting"
-        case .downloading: "Acquiring media…"
         case .transcribing(let phase): phase?.label ?? "Transcribing…"
         case .complete:
             job.savedTranscriptURL == nil ? "Not saved" : "Saved, with a warning"
@@ -169,7 +168,7 @@ private struct ProcessingRow: View {
         switch job.state {
         case .waiting:
             Image(systemName: "clock").foregroundStyle(.secondary)
-        case .downloading, .transcribing:
+        case .transcribing:
             Image(systemName: "waveform").foregroundStyle(Color.accentColor)
         case .complete:
             job.savedTranscriptURL == nil
@@ -186,11 +185,7 @@ private struct ProcessingRow: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let metadata = job.metadata {
-                Text(metadata.detailText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            } else if let mediaInfo = job.mediaInfo {
+            if let mediaInfo = job.mediaInfo {
                 Text("\(mediaInfo.type) · \(mediaInfo.duration) · \(mediaInfo.fileSize)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -307,9 +302,6 @@ private struct ProcessingRow: View {
         case .file(let url):
             Button("Show Original") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 .help("Reveal the original file in Finder")
-        case .youtube(_, let url):
-            Button("Open Video") { NSWorkspace.shared.open(url) }
-                .help("Open on YouTube")
         }
         // Removes a job that has not started, failed or was not saved (the window asks
         // before an unsaved transcript is dropped).

@@ -3,7 +3,6 @@ import Foundation
 // What a job was created from.
 nonisolated enum JobSource {
     case file(URL)
-    case youtube(videoID: String, url: URL)
 }
 
 // An input that waits for its language (LTR-72). Session only: an imported file
@@ -16,10 +15,7 @@ nonisolated struct PendingInput: Identifiable {
     let recording: (folder: URL, startedAt: Date)?
 
     var name: String {
-        switch source {
-        case .file(let url): url.lastPathComponent
-        case .youtube(let videoID, _): "YouTube · \(videoID)"
-        }
+        switch source { case .file(let url): url.lastPathComponent }
     }
 }
 

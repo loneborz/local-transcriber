@@ -138,22 +138,19 @@ final class EntryWriteTests: ManagedLibraryCase {
         XCTAssertEqual(written.folder.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
     }
 
-    func testASourcePackageKeepsItsAudioAndManifestInTheSameFolder() throws {
-        let audio = try write("audio bytes", "tmp/Title [abc].m4a")
-        let written = try LibraryOperations.writeEntry(
-            baseName: "A video", in: folder, markdown: markdown(source: video()), createdAt: created,
-            audio: audio, manifest: Data("{}".utf8))
-        XCTAssertEqual(try String(contentsOf: written.folder.appendingPathComponent("audio.m4a"), encoding: .utf8), "audio bytes")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: written.folder.appendingPathComponent("source.json").path))
+    // A v0.9 YouTube source-package entry (Markdown, audio.m4a, source.json, entry.json)
+    // is no longer written but is still listed with its video header, plays its
+    // audio.m4a and counts as app-owned (doc-3 Addendum 14).
+    func testALegacySourcePackageEntryIsStillReadAndPlayable() throws {
+        try write(markdown(source: video()), "A video/A video.md")
+        try write("audio bytes", "A video/audio.m4a")
+        try write("{}", "A video/source.json")
+        try EntryMetadata.create(EntryMetadata(createdAt: created), folder.appendingPathComponent("A video"))
         let item = try entry("A video")
+        XCTAssertEqual(item.header.source, "https://www.youtube.com/watch?v=abc123")
+        XCTAssertEqual(item.header.channel, "Chan")
         XCTAssertEqual(AudioResolution.candidateURL(for: item)?.lastPathComponent, "audio.m4a")
-    }
-
-    func testAFailureBeforeTheMarkdownLeavesNoHalfWrittenFolder() throws {
-        let missing = folder.appendingPathComponent("nope.m4a")
-        XCTAssertThrowsError(try LibraryOperations.writeEntry(
-            baseName: "Broken", in: folder, markdown: markdown(), createdAt: created, audio: missing, manifest: nil))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        XCTAssertEqual(try LibraryOperations.inspect(LibraryFolder(url: folder)), .init(entryCount: 1, unmanaged: []))
     }
 
     func testAMetadataFailureNeverLosesTheTranscriptAndIsReported() throws {

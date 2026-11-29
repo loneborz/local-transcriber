@@ -17,9 +17,8 @@ fail() { echo "error: $*" >&2; exit 1; }
 
 # The app must be the finished, stapled release app.
 [ -d "$APP" ] || fail "$APP is missing; run scripts/release.sh first"
-for bin in "$APP/Contents/MacOS/LocalTranscriber" "$APP/Contents/Helpers/python3.13"; do
-  [ "$(lipo -archs "$bin")" = arm64 ] || fail "$bin is not arm64 only"
-done
+[ "$(lipo -archs "$APP/Contents/MacOS/LocalTranscriber")" = arm64 ] || fail "the app is not arm64 only"
+[ ! -e "$APP/Contents/Helpers" ] || fail "the app still contains Contents/Helpers"
 codesign --verify --deep --strict "$APP" || fail "app signature is invalid"
 xcrun stapler validate "$APP" >/dev/null || fail "app has no valid stapled ticket"
 spctl --assess --type execute "$APP" || fail "Gatekeeper rejects the app"

@@ -1,21 +1,9 @@
 import Foundation
 
 enum TranscriptMarkdownRenderer {
-    // `source` is given for source packages, where the transcript describes
-    // the video itself (title, link, channel, date) instead of the local file
-    // the audio happened to be downloaded into.
-    static func render(_ transcript: Transcript, source: SourceMetadata? = nil) -> String {
-        var metadata: [String]
-        var title: String
-        if let source {
-            title = source.title.split(whereSeparator: \.isNewline).joined(separator: " ")
-            metadata = ["**Source:** \(source.url.absoluteString)"]
-            if let channel = source.channel { metadata.append("**Channel:** \(channel)") }
-            if let published = source.uploadDate { metadata.append("**Published:** \(published)") }
-        } else {
-            title = transcript.sourceURL.deletingPathExtension().lastPathComponent
-            metadata = ["**Source:** `\(transcript.sourceURL.lastPathComponent)`"]
-        }
+    static func render(_ transcript: Transcript) -> String {
+        let title = transcript.sourceURL.deletingPathExtension().lastPathComponent
+        var metadata = ["**Source:** `\(transcript.sourceURL.lastPathComponent)`"]
 
         if let duration = transcript.duration {
             metadata.append("**Duration:** \(timestamp(duration.rounded()))")
@@ -56,15 +44,14 @@ enum TranscriptMarkdownRenderer {
     }
 
     // The optional YAML block put before `render`'s output (LTR-37), for
-    // Obsidian Properties. Known values only, never a title. `video` is a
-    // YouTube job's metadata (flat or package), `recorded` a recording's start,
+    // Obsidian Properties. Known values only, never a title. `recorded` is a recording's start,
     // written as local date-time like Obsidian's own. Strings are JSON string
     // literals, which are valid YAML double-quoted scalars.
     static func frontmatter(
-        for transcript: Transcript, video: SourceMetadata? = nil, recorded: Date? = nil, timeZone: TimeZone = .current
+        for transcript: Transcript, recorded: Date? = nil, timeZone: TimeZone = .current
     ) -> String {
         var lines = [
-            "source: " + quoted(video?.url.absoluteString ?? transcript.sourceURL.lastPathComponent),
+            "source: " + quoted(transcript.sourceURL.lastPathComponent),
             "language: " + quoted(transcript.localeIdentifier),
             "transcriber: " + quoted(transcript.transcriber.rawValue),
         ]
@@ -75,8 +62,6 @@ enum TranscriptMarkdownRenderer {
             let style = Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day().time(includingFractionalSeconds: false)
             lines.append("recorded: " + recorded.formatted(style))
         }
-        // Already yyyy-MM-dd (YouTubeAcquirer), so it stays a YAML date.
-        if let published = video?.uploadDate { lines.append("published: \(published)") }
         return "---\n" + lines.joined(separator: "\n") + "\n---\n\n"
     }
 

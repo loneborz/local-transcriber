@@ -12,10 +12,9 @@ struct MediaInfo {
 final class TranscriptionJob: Identifiable {
     enum State {
         case waiting
-        case downloading
         case transcribing(TranscriptionPhase?)
         case complete(Transcript, processingDuration: Duration)
-        // The stage that failed (acquire, prepare, transcribe) and the reason.
+        // The stage that failed (prepare, transcribe) and the reason.
         case failed(JobStage, String)
         // Stopped by the user (LTR-81): nothing was saved; Retry starts again.
         case cancelled
@@ -28,8 +27,6 @@ final class TranscriptionJob: Identifiable {
     // The preference read when it was enqueued (LTR-82); never changes.
     let engine: TranscriptionEngine
     var mediaInfo: MediaInfo?
-    // Set once a YouTube source has been resolved and downloaded.
-    var metadata: SourceMetadata?
     var state: State = .waiting
     // Cancel was chosen and the engine is stopping (shown as "Cancelling…").
     var cancelRequested = false
@@ -39,12 +36,9 @@ final class TranscriptionJob: Identifiable {
     // Set when the Markdown was saved but its timing sidecar was not. The job
     // and the Markdown are unaffected; this is only a notice.
     var sidecarWarning: String?
-    // Whether the automatic save used the source-package presentation. Fixed
+    // Whether the saved Markdown starts with YAML frontmatter (LTR-37). Fixed
     // when the save is attempted, so later changes to the preference cannot
     // change what Copy or the manual Save writes for this job.
-    var exportedAsPackage = false
-    // Whether that Markdown starts with YAML frontmatter (LTR-37), fixed at the
-    // same moment for the same reason.
     var exportedWithFrontmatter = false
     // Set for a recording: the entry folder that already holds its audio, and
     // when the recording started (the entry's creation time).
@@ -65,25 +59,17 @@ final class TranscriptionJob: Identifiable {
     }
 
     var displayName: String {
-        switch source {
-        case .file(let url): url.lastPathComponent
-        case .youtube(let videoID, _): metadata?.title ?? "YouTube · \(videoID)"
-        }
+        switch source { case .file(let url): url.lastPathComponent }
     }
 
-    // The entry folder's name: the media file's name, or a video's title.
+    // The entry folder's name: the media file's name.
     func entryName(mediaURL: URL) -> String {
-        if case .youtube = source, let title = metadata?.title, !title.isEmpty { return title }
-        return mediaURL.deletingPathExtension().lastPathComponent
+        mediaURL.deletingPathExtension().lastPathComponent
     }
 
-    // When the entry was created: the recording's start, a video's acquisition,
-    // or, for an imported file, now (the save).
-    var createdAt: Date {
-        if let recording { return recording.startedAt }
-        if case .youtube = source, let acquired = metadata?.acquiredAt { return acquired }
-        return .now
-    }
+    // When the entry was created: the recording's start or, for an imported
+    // file, now (the save).
+    var createdAt: Date { recording?.startedAt ?? .now }
 
     var isWaiting: Bool {
         if case .waiting = state { return true }
@@ -94,7 +80,7 @@ final class TranscriptionJob: Identifiable {
     var status: JobStatus {
         switch state {
         case .waiting: .waiting
-        case .downloading, .transcribing: .running
+        case .transcribing: .running
         case .complete: .complete
         case .failed: .failed
         case .cancelled: .cancelled
@@ -107,9 +93,9 @@ final class TranscriptionJob: Identifiable {
     // The one place that decides how this job's transcript is presented:
     // automatic save, manual Save and Copy all use it.
     func markdown(for transcript: Transcript) -> String {
-        let body = TranscriptMarkdownRenderer.render(transcript, source: exportedAsPackage ? metadata : nil)
+        let body = TranscriptMarkdownRenderer.render(transcript)
         guard exportedWithFrontmatter else { return body }
-        return TranscriptMarkdownRenderer.frontmatter(for: transcript, video: metadata, recorded: recording?.startedAt) + body
+        return TranscriptMarkdownRenderer.frontmatter(for: transcript, recorded: recording?.startedAt) + body
     }
 
     var canRetry: Bool { status.canRetry }
@@ -135,8 +121,6 @@ final class BatchQueue {
     // Recordings removed from `pending` this session; the library does not offer them
     // again until the next launch.
     private var removedRecordings: Set<String> = []
-    // UserDefaults key of the "save YouTube links as source packages" mode.
-    static let sourcePackageModeKey = "sourcePackageMode"
     // UserDefaults key of the "add YAML frontmatter" setting (LTR-37).
     static let frontmatterKey = "markdownFrontmatter"
 
@@ -221,10 +205,8 @@ final class BatchQueue {
     // a retry cannot repeat finished work. The caller starts the queue.
     func retry(_ job: TranscriptionJob) {
         guard job.canRetry else { return }
-        job.metadata = nil
         job.saveError = nil
         job.sidecarWarning = nil
-        job.exportedAsPackage = false
         job.exportedWithFrontmatter = false
         job.startedAt = nil
         job.progress = nil
@@ -256,19 +238,6 @@ final class BatchQueue {
         switch job.source {
         case .file(let url):
             await transcribeAndSave(job, mediaURL: url)
-        case .youtube(let videoID, let url):
-            // Resolved and downloaded only now, at job start.
-            job.state = .downloading
-            let acquired: AcquiredAudio
-            do {
-                acquired = try await YouTubeAcquirer.acquire(videoID: videoID, url: url)
-            } catch {
-                job.state = Task.isCancelled ? .cancelled : .failed(.acquire, error.localizedDescription)
-                return
-            }
-            defer { try? FileManager.default.removeItem(at: acquired.directory) }
-            job.metadata = acquired.metadata
-            await transcribeAndSave(job, mediaURL: acquired.audioURL)
         }
     }
 
@@ -325,13 +294,6 @@ final class BatchQueue {
     // in memory, and the error is recorded for the manual Save fallback.
     private func save(_ transcript: Transcript, for job: TranscriptionJob, mediaURL: URL) {
         // Decided before the write, so it is also set when the write fails.
-        var package: SourceMetadata?
-        if UserDefaults.standard.bool(forKey: Self.sourcePackageModeKey),
-           case .youtube = job.source,
-           let metadata = job.metadata {
-            package = metadata
-        }
-        job.exportedAsPackage = package != nil
         job.exportedWithFrontmatter = UserDefaults.standard.bool(forKey: Self.frontmatterKey)
 
         job.sidecarWarning = nil
@@ -342,20 +304,12 @@ final class BatchQueue {
                 transcript,
                 markdown: job.markdown(for: transcript),
                 writeMarkdown: { markdown in
-                    // One folder per job, named after the media (or the video's
-                    // title). A source package also keeps the audio, copied out of
-                    // the temporary directory before the caller removes it.
+                    // One folder per job, named after the media.
                     let written = try destination.writeEntry(
                         baseName: job.entryName(mediaURL: mediaURL),
                         existingFolder: job.recording?.folder,
                         markdown: markdown,
-                        createdAt: job.createdAt,
-                        audio: package == nil ? nil : mediaURL,
-                        manifest: try package.map {
-                            try SourcePackageManifest(
-                                metadata: $0, transcriptionLocale: transcript.localeIdentifier
-                            ).encoded()
-                        }
+                        createdAt: job.createdAt
                     )
                     metadataWarning = written.metadataWarning
                     job.savedTranscriptURL = written.markdown

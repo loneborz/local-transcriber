@@ -14,8 +14,8 @@ import UniformTypeIdentifiers
 // }
 //
 // `createdAt` is written once, at creation: the start of a recording, the moment
-// an imported file's entry was created, or the moment a YouTube link was
-// acquired. It is never the file modification date. The title is the folder
+// an imported file's entry was created, or (legacy, up to v0.9) the moment a
+// YouTube link was acquired. It is never the file modification date. The title is the folder
 // name and is not stored. `unopened` marks a transcript the app saved and nobody has
 // opened yet (the "New" badge): set when a transcription is saved, cleared when the
 // transcript is opened. An entry without it was never new.

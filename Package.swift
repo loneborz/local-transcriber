@@ -17,19 +17,18 @@ let package = Package(
             name: "TranscriptCore",
             dependencies: [.product(name: "WhisperKit", package: "argmax-oss-swift")],
             path: "LocalTranscriber",
-            // YouTubeSource.swift is only here for SourceMetadata, which the
-            // renderer takes for source packages. WhisperModelStore.swift is
+            // WhisperModelStore.swift is
             // Foundation-only and here for its install and removal tests.
             // WhisperLocalTokenizer.swift is here for its tokenizer tests.
             exclude: [
                 "Assets.xcassets", "AudioReviewPlayer.swift", "BatchQueue.swift", "ContentView.swift", "Credits.rtf",
                 "LibraryStore.swift", "MyApp.swift", "OutputDestination.swift", "Recorder.swift", "RecordingCloseGuard.swift",
                 "RecordingRecovery.swift",
-                "SettingsView.swift", "SourcePackage.swift", "Theme.swift", "TranscriptReviewView.swift",
+                "SettingsView.swift", "Theme.swift", "TranscriptReviewView.swift",
                 "TranscriptionService.swift", "WhisperDeveloperMenu.swift", "WhisperTranscriptionService.swift",
                 "WorkspaceSidebar.swift",
             ],
-            sources: ["Transcript", "YouTubeSource.swift", "WhisperModelStore.swift", "WhisperLocalTokenizer.swift"],
+            sources: ["Transcript", "WhisperModelStore.swift", "WhisperLocalTokenizer.swift"],
             // Same as the app target (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor).
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),

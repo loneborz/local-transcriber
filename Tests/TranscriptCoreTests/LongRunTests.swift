@@ -53,8 +53,8 @@ final class LongRunTests: XCTestCase {
     }
 
     func testEveryStageHasItsOwnTitle() {
-        let titles = [JobStage.acquire, .prepare, .transcribe, .save].map(\.failureTitle)
-        XCTAssertEqual(Set(titles).count, 4)
+        let titles = [JobStage.prepare, .transcribe, .save].map(\.failureTitle)
+        XCTAssertEqual(Set(titles).count, 3)
     }
 
     // MARK: staging recovery
