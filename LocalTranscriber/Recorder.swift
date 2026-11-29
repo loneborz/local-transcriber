@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
+import os
 
 enum RecorderError: LocalizedError {
     case microphoneDenied
@@ -110,6 +111,24 @@ final class Recorder {
     // callback of an earlier capture can tell it is stale.
     private var session = 0
     private var stagingDirectory: URL?
+
+    // Numbered bookmarks of the current recording (LTR-36). Clock A (LTR-78): the
+    // capturing stream's synchronization clock at the action minus the writer's
+    // session start (the first accepted sample's timestamp).
+    private(set) var bookmarks: BookmarksFile?
+    // The last mark's confirmation ("Bookmark 3 · 00:12:04"), until the next Record.
+    private(set) var lastBookmark: RecordingBookmark?
+    private var sessionStart: CMTime?
+    @ObservationIgnored private var markClock: CMClock?
+    // bookmarks.json is written here, never on the capture queue or the main thread.
+    @ObservationIgnored private let bookmarkQueue = DispatchQueue(label: "nl.wavesweb.LocalTranscriber.bookmarks")
+    private static let bookmarkLog = Logger(subsystem: "nl.wavesweb.LocalTranscriber", category: "bookmarks")
+
+    // Mark is available only while recording, once the session start and the clock are known.
+    var canMark: Bool {
+        if case .recording = state, sessionStart != nil, markClock != nil { return true }
+        return false
+    }
     private var baseName = ""
     private var lastSoundAt: Date?
     private var silenceTask: Task<Void, Never>?
@@ -165,6 +184,10 @@ final class Recorder {
         error = nil
         silenceWarning = nil
         interruption = nil
+        lastBookmark = nil
+        bookmarks = nil
+        sessionStart = nil
+        markClock = nil
 
         // A recording only starts with an output folder that accepts a file;
         // cancelling the panel starts nothing and creates nothing.
@@ -205,6 +228,13 @@ final class Recorder {
                 await self.stop()
             }
         }
+        // The writer reports the first accepted sample's timestamp: Mark becomes available.
+        let onSessionStart: @Sendable (CMTime) -> Void = { [weak self] start in
+            Task { @MainActor in
+                guard let self, id == self.session else { return }
+                self.sessionStart = start
+            }
+        }
         let started: Capture
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -218,10 +248,11 @@ final class Recorder {
                     withMicrophone: withMicrophone,
                     in: staging,
                     session: id,
-                    onFailure: onFailure
+                    onFailure: onFailure,
+                    onSessionStart: onSessionStart
                 )
             } else {
-                started = try await startMicrophoneCapture(in: staging, onFailure: onFailure)
+                started = try await startMicrophoneCapture(in: staging, onFailure: onFailure, onSessionStart: onSessionStart)
             }
         } catch {
             try? FileManager.default.removeItem(at: staging)
@@ -244,7 +275,13 @@ final class Recorder {
         let startedAt = Date.now
         self.startedAt = startedAt
         // Lets a recording left by a crash be recovered under its own name (RecordingRecovery).
-        try? StagedRecording.write(StagedRecording.Info(baseName: baseName, startedAt: startedAt), in: staging)
+        let recordingID = UUID()
+        try? StagedRecording.write(StagedRecording.Info(baseName: baseName, startedAt: startedAt, recordingID: recordingID), in: staging)
+        bookmarks = BookmarksFile(recordingID: recordingID)
+        switch started {
+        case .microphone(let session, _): markClock = session.synchronizationClock
+        case .app(let stream, _): markClock = stream.synchronizationClock
+        }
         lastSoundAt = nil
         state = .recording(since: startedAt)
         silenceTask = Task { [weak self] in
@@ -257,6 +294,42 @@ final class Recorder {
         if started.writer.hasFailed {
             await stop()
         }
+    }
+
+    // A bookmark at this instant (⌘B or the Mark button, LTR-36). The clock is read
+    // first; the file is rewritten off the main thread. Ignored unless this window's
+    // recorder is recording with a known session start, so a late action after Stop
+    // or from another window adds nothing.
+    func addBookmark() {
+        guard canMark, let clock = markClock, let start = sessionStart else { return }
+        let now = CMClockGetTime(clock)
+        let handledAt = ProcessInfo.processInfo.systemUptime
+        let event = NSApp.currentEvent
+        guard let file = bookmarks, let staging = stagingDirectory,
+              let milliseconds = BookmarksFile.milliseconds(clockNow: CMTimeGetSeconds(now), sessionStart: CMTimeGetSeconds(start))
+        else { return }
+        let (updated, bookmark) = file.adding(milliseconds: milliseconds)
+        bookmarks = updated
+        lastBookmark = bookmark
+        // Diagnostics: how long the key press or click took to reach this handler.
+        let via = event?.type == .keyDown ? "key" : (event?.type == .leftMouseUp || event?.type == .leftMouseDown ? "click" : "other")
+        let latency = event.map { (handledAt - $0.timestamp) * 1000 } ?? -1
+        Self.bookmarkLog.info("bookmark \(bookmark.number, privacy: .public) at \(milliseconds, privacy: .public) ms via \(via, privacy: .public), event-to-handler \(String(format: "%.2f", latency), privacy: .public) ms")
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: bookmark.label,
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+        let data = try? updated.encoded()
+        let url = staging.appendingPathComponent(BookmarksFile.fileName)
+        bookmarkQueue.async { if let data { try? data.write(to: url, options: .atomic) } }
+    }
+
+    // The marks on disk before the staged recording is filed: waits for pending
+    // writes and writes the final list once more, so a failed live write cannot lose one.
+    private func flushBookmarks(into staging: URL) throws {
+        bookmarkQueue.sync {}
+        guard let bookmarks, !bookmarks.bookmarks.isEmpty else { return }
+        try bookmarks.encoded().write(to: staging.appendingPathComponent(BookmarksFile.fileName), options: .atomic)
     }
 
     // Explicit Stop, and the end of a capture that failed. Only a capture that
@@ -359,6 +432,11 @@ final class Recorder {
         destination.refresh()
         do {
             guard destination.isReady else { throw OutputError.notConfigured }
+            do {
+                try flushBookmarks(into: file.deletingLastPathComponent())
+            } catch {
+                interruption = [interruption, "The bookmarks couldn’t be written (\(error.localizedDescription)); the audio is saved without them."].compactMap { $0 }.joined(separator: " ")
+            }
             let saved = try destination.saveRecording(file, baseName: baseName, startedAt: startedAt)
             try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
             unsavedRecording = nil
@@ -381,7 +459,11 @@ final class Recorder {
 
     // Microphone permission only (AVCaptureDevice.requestAccess ran before this):
     // the default input through AVCaptureSession, never ScreenCaptureKit.
-    private func startMicrophoneCapture(in staging: URL, onFailure: @escaping @Sendable () -> Void) async throws -> Capture {
+    private func startMicrophoneCapture(
+        in staging: URL,
+        onFailure: @escaping @Sendable () -> Void,
+        onSessionStart: @escaping @Sendable (CMTime) -> Void
+    ) async throws -> Capture {
         guard let device = AVCaptureDevice.default(for: .audio) else { throw RecorderError.microphoneDidNotStart }
         let input = try AVCaptureDeviceInput(device: device)
         let output = AVCaptureAudioDataOutput()
@@ -400,6 +482,7 @@ final class Recorder {
             tracks: [(.microphone, 1, 96_000)],
             onFailure: onFailure
         )
+        writer.onSessionStart = onSessionStart
         let session = AVCaptureSession()
         guard session.canAddInput(input), session.canAddOutput(output) else { throw RecorderError.microphoneDidNotStart }
         session.addInput(input)
@@ -426,7 +509,8 @@ final class Recorder {
         withMicrophone: Bool,
         in staging: URL,
         session id: Int,
-        onFailure: @escaping @Sendable () -> Void
+        onFailure: @escaping @Sendable () -> Void,
+        onSessionStart: @escaping @Sendable (CMTime) -> Void
     ) async throws -> Capture {
         // This is the call that asks for the screen-recording permission.
         let content: SCShareableContent
@@ -461,6 +545,7 @@ final class Recorder {
             tracks: withMicrophone ? [(.app, 2, 128_000), (.microphone, 1, 64_000)] : [(.app, 2, 128_000)],
             onFailure: onFailure
         )
+        writer.onSessionStart = onSessionStart
         let stream = SCStream(
             filter: SCContentFilter(display: display, including: targets, exceptingWindows: []),
             configuration: configuration,
@@ -544,6 +629,9 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
     private let writer: AVAssetWriter
     private let inputs: [Track: AVAssetWriterInput]
     private let onFailure: @Sendable () -> Void
+    // Called once, on `queue`, with the first accepted sample's timestamp (the
+    // session start that bookmarks are measured from). Set before capture starts.
+    var onSessionStart: (@Sendable (CMTime) -> Void)?
     // Touched only on `queue`.
     private var isStarted = false
     private var isFinishing = false
@@ -623,6 +711,7 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
             guard writer.startWriting() else { return latch(writer.error ?? RecorderError.writeFailed) }
             writer.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
             isStarted = true
+            onSessionStart?(sampleBuffer.presentationTimeStamp)
         }
         // A sample that is not written leaves a gap: the recording ends here, incomplete.
         guard input.isReadyForMoreMediaData, input.append(sampleBuffer) else {

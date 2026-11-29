@@ -35,6 +35,7 @@ struct TranscriptReviewView: View {
     @State private var currentMatch: Int?
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var copiedWithBookmarks = false
     @AppStorage(ReviewDisplay.textSizeKey) private var textSize = ReviewDisplay.defaultTextSize
     @AppStorage(ReviewDisplay.timestampsKey) private var showsLineTimestamps = ReviewDisplay.showsTimestampsByDefault
 
@@ -122,6 +123,27 @@ struct TranscriptReviewView: View {
                 if !Task.isCancelled { copied = false }
             }
 
+            // Only for a recording with bookmarks (LTR-36): the standard Copy text plus a
+            // timestamp appendix. Standard Copy above is unchanged.
+            if !(loaded?.bookmarks.bookmarks.isEmpty ?? true) {
+                Button {
+                    copyWithBookmarks()
+                } label: {
+                    ZStack {
+                        Text("Copied").hidden()
+                        Text(copiedWithBookmarks ? "Copied" : "Copy with Bookmarks")
+                    }
+                }
+                .help("Copy the transcript as Markdown followed by its bookmarks")
+                .accessibilityLabel("Copy transcript with bookmarks")
+                .accessibilityValue(copiedWithBookmarks ? "Copied" : "")
+                .task(id: copiedWithBookmarks) {
+                    guard copiedWithBookmarks else { return }
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    if !Task.isCancelled { copiedWithBookmarks = false }
+                }
+            }
+
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.markdownURL])
             }
@@ -167,11 +189,31 @@ struct TranscriptReviewView: View {
                 VStack(spacing: 10) {
                     searchBar(proxy: proxy)
 
+                    let placed = placedBookmarks(in: review)
+                    let unanchored = placed.filter { $0.line == nil }
+                    if !unanchored.isEmpty {
+                        BookmarkStrip(title: "Bookmarks", placed: unanchored, canPlay: canSeek) { seek(to: $0, proxy: proxy) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if review.bookmarks == .unreadable {
+                        Text("This recording’s bookmarks can’t be read.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             switch review.body {
                             case .timed(let lines):
+                                let anchored = Dictionary(grouping: placed.filter { $0.line != nil }) { $0.line! }
                                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                                    // Bookmarks above their line, outside the row's tap area and
+                                    // independent of the timestamp gutter (LTR-53).
+                                    if let marks = anchored[index] {
+                                        BookmarkStrip(title: nil, placed: marks, canPlay: canSeek) { seek(to: $0, proxy: proxy) }
+                                            .padding(.leading, showsLineTimestamps ? 84 : 10)
+                                    }
                                     TimedLineRow(
                                         text: highlighted(line.text, row: index) ?? AttributedString(line.text),
                                         font: transcriptFont,
@@ -471,6 +513,26 @@ struct TranscriptReviewView: View {
         .surface()
     }
 
+    // Where each bookmark is shown (doc-3 Addendum 12 B.2). Playability needs this
+    // view's audio to be ready; the time itself is never changed.
+    private func placedBookmarks(in review: TranscriptReview) -> [BookmarkPlacement.Placed] {
+        let marks = review.bookmarks.bookmarks
+        guard !marks.isEmpty else { return [] }
+        var lines: [ReviewLine] = []
+        if case .timed(let timed) = review.body { lines = timed }
+        return BookmarkPlacement.place(marks, lines: lines, audioDuration: canSeek ? player.duration : nil)
+    }
+
+    // A click on a bookmark: seek to its exact recorded instant and play, and follow
+    // again, as for a line (LTR-36). The search query and match are left alone.
+    private func seek(to placed: BookmarkPlacement.Placed, proxy: ScrollViewProxy) {
+        guard canSeek, placed.isPlayable else { return }
+        player.seek(to: placed.bookmark.seconds)
+        player.play()
+        following = true
+        if let active = player.activeLine { scroll(to: active, proxy: proxy) }
+    }
+
     // A click on a timestamp: seek there and play, and follow again.
     private func seek(to line: ReviewLine, proxy: ScrollViewProxy) {
         guard player.play(from: line) else { return }
@@ -523,6 +585,24 @@ struct TranscriptReviewView: View {
         copyFailed = !copied
     }
 
+    // Standard Copy's text with the bookmarks appended (BookmarkExport); the file on
+    // disk is read as for Copy and never changed.
+    private func copyWithBookmarks() {
+        guard let review = loaded,
+              let data = try? Data(contentsOf: item.markdownURL),
+              let text = String(data: data, encoding: .utf8) else {
+            copiedWithBookmarks = false
+            copyFailed = true
+            return
+        }
+        let output = BookmarkExport.copyText(
+            markdown: text, bookmarks: review.bookmarks.bookmarks, audioDuration: canSeek ? player.duration : nil)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        copiedWithBookmarks = pasteboard.setString(output, forType: .string)
+        copyFailed = !copiedWithBookmarks
+    }
+
     private func load() async {
         phase = .loading
         updateMatches()
@@ -549,6 +629,45 @@ struct TranscriptReviewView: View {
         case .failure(let error):
             phase = .failed("This transcript can’t be opened: \(error.localizedDescription)")
         }
+    }
+}
+
+// Numbered bookmark buttons (LTR-36): above their line, or as the compact list of
+// unanchored ones. A mark outside the playable audio stays listed, disabled.
+private struct BookmarkStrip: View {
+    let title: String?
+    let placed: [BookmarkPlacement.Placed]
+    let canPlay: Bool
+    let onSelect: (BookmarkPlacement.Placed) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let title {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(placed, id: \.bookmark.number) { mark in
+                Button {
+                    onSelect(mark)
+                } label: {
+                    Label("\(mark.bookmark.number) · \(TimestampFormat.string(mark.bookmark.seconds))", systemImage: "bookmark.fill")
+                        .font(.caption.monospacedDigit())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!(canPlay && mark.isPlayable))
+                .help(help(for: mark))
+                .accessibilityLabel(mark.bookmark.label)
+                .accessibilityHint(help(for: mark))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func help(for mark: BookmarkPlacement.Placed) -> String {
+        if !canPlay { return "Play from this bookmark when the audio is available" }
+        return mark.isPlayable ? "Play from this bookmark" : "This bookmark is past the end of the saved audio"
     }
 }
 

@@ -84,10 +84,18 @@ nonisolated enum LibraryOperations {
     // `entry.json` (created before the file is moved in, so a failure leaves the
     // staged recording where it is). The transcript is added to the same folder
     // when the recording has been transcribed. Returns the audio file's new URL.
+    // A `bookmarks.json` beside the staged audio (LTR-36) is copied in first, so the
+    // entry never shows its audio without its bookmarks; the staged original stays
+    // until the caller removes the staging folder after this returns, so a failed
+    // save keeps audio and bookmarks together for the retry.
     static func saveRecording(_ staged: URL, baseName: String, in parent: URL, startedAt: Date) throws -> URL {
         let folder = try createFolder(named: baseName, in: parent)
         do {
             try EntryMetadata.create(EntryMetadata(createdAt: startedAt), folder)
+            let stagedBookmarks = staged.deletingLastPathComponent().appendingPathComponent(BookmarksFile.fileName)
+            if FileManager.default.fileExists(atPath: stagedBookmarks.path) {
+                try FileManager.default.copyItem(at: stagedBookmarks, to: folder.appendingPathComponent(BookmarksFile.fileName))
+            }
             let audio = folder.appendingPathComponent(folder.lastPathComponent + "." + staged.pathExtension)
             try FileManager.default.moveItem(at: staged, to: audio)
             return audio
@@ -158,6 +166,7 @@ nonisolated enum LibraryOperations {
             let name = child.lastPathComponent
             let lower = name.lowercased()
             let known = name == ".DS_Store" || name == EntryMetadata.fileName || name == SourcePackageFile.manifestName
+                || name == BookmarksFile.fileName
                 || lower.hasSuffix(".md") || lower.hasSuffix("." + TranscriptSidecar.fileExtension)
                 || AudioResolution.supportedExtensions.contains((name as NSString).pathExtension.lowercased())
             if !known || isDirectory(child) { unmanaged.append(folder.lastPathComponent + "/" + name) }

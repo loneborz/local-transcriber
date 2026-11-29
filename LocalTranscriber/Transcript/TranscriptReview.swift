@@ -56,6 +56,8 @@ nonisolated struct TranscriptReview: Equatable, Sendable {
     var header: TranscriptHeader
     var state: SidecarState
     var body: Body
+    // The recording's numbered bookmarks (LTR-36); only managed entries have them.
+    var bookmarks: BookmarkState = .none
 
     // `markdown` and `sidecar` are the file contents as read; `sidecar` is nil
     // when there is no file. A Markdown file that no longer parses as a
@@ -83,7 +85,17 @@ nonisolated struct TranscriptReview: Equatable, Sendable {
             // Present but unreadable counts as undecodable, not as missing.
             sidecar = (try? Data(contentsOf: item.sidecarURL)) ?? Data()
         }
-        return make(item: item, markdown: markdown, sidecar: sidecar)
+        var review = make(item: item, markdown: markdown, sidecar: sidecar)
+        if item.kind == .entry {
+            let url = item.entryFolderURL.appendingPathComponent(BookmarksFile.fileName)
+            if FileManager.default.fileExists(atPath: url.path) {
+                // Unreadable counts as unreadable, not as missing; a huge file is not read whole.
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let data = size <= BookmarksFile.maximumBytes ? ((try? Data(contentsOf: url)) ?? Data()) : Data(count: BookmarksFile.maximumBytes + 1)
+                review.bookmarks = BookmarkState.read(data)
+            }
+        }
+        return review
     }
 
     static func classify(
