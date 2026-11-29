@@ -108,6 +108,20 @@ final class LongRunTests: XCTestCase {
 
     // MARK: power assertion
 
+    func testOnlyAppAudioCaptureKeepsTheDisplayAwake() {
+        let recording = KeepAwake.options(keepsDisplayAwake: false)
+        XCTAssertTrue(recording.contains(.idleSystemSleepDisabled))
+        XCTAssertFalse(recording.contains(.idleDisplaySleepDisabled))
+        let appAudio = KeepAwake.options(keepsDisplayAwake: true)
+        XCTAssertTrue(appAudio.contains(.idleSystemSleepDisabled))
+        XCTAssertTrue(appAudio.contains(.idleDisplaySleepDisabled))
+        let holder = KeepAwake(reason: "LongRunTests display", keepsDisplayAwake: true)
+        holder.hold()
+        XCTAssertTrue(holder.isHeld)
+        holder.release()
+        XCTAssertFalse(holder.isHeld)
+    }
+
     func testKeepAwakeHoldsOneAssertionAndReleasesIt() {
         let keepAwake = KeepAwake(reason: "LongRunTests")
         XCTAssertFalse(keepAwake.isHeld)
