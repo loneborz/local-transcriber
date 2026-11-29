@@ -118,8 +118,9 @@ final class BatchQueue {
         (UserDefaults.standard.stringArray(forKey: BatchQueue.recentLanguagesKey) ?? [])
             .compactMap(TranscriptionLanguage.init).prefix(RecentChoices.limit))
     static let recentLanguagesKey = "recentLanguages"
-    // Recordings removed from `pending` this session; the library does not offer them
-    // again until the next launch.
+    // Recordings removed from `pending` this session. Their entry.json is marked
+    // dismissed (LTR-91), so later scans skip them; this also covers a scan that was
+    // already running, or a mark that could not be written, until the app quits.
     private var removedRecordings: Set<String> = []
     // UserDefaults key of the "add YAML frontmatter" setting (LTR-37).
     static let frontmatterKey = "markdownFrontmatter"
@@ -164,10 +165,24 @@ final class BatchQueue {
         }
     }
 
-    // Forgets a pending input. Its media is not touched.
-    func discard(_ input: PendingInput) {
+    // Forgets a pending input. Its media is not touched. A recording is also marked
+    // dismissed in its entry.json, so it is not offered at later launches (LTR-91);
+    // if that write fails, the input is still gone for this session and the error is thrown.
+    func discard(_ input: PendingInput) throws {
         pending.removeAll { $0.id == input.id }
-        if let recording = input.recording { removedRecordings.insert(recording.folder.libraryKey) }
+        guard let recording = input.recording else { return }
+        removedRecordings.insert(recording.folder.libraryKey)
+        try LibraryOperations.dismissRecording(at: recording.folder)
+    }
+
+    // Moves a waiting recording's entry folder to the Trash (LTR-91; the caller asks
+    // first). Refused, with the input still waiting, unless the folder holds only what
+    // the app wrote for the recording.
+    func trashRecording(_ input: PendingInput) throws {
+        guard let recording = input.recording else { return }
+        try LibraryOperations.trashRecording(at: recording.folder)
+        pending.removeAll { $0.id == input.id }
+        removedRecordings.insert(recording.folder.libraryKey)
     }
 
     // Turns a pending input into a job with the language chosen for it and the engine

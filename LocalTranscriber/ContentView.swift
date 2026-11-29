@@ -40,6 +40,8 @@ private enum LibraryPrompt {
     case failure(title: String, reason: String)
     // The job's transcript was not saved; dismissing it loses the transcript.
     case discardUnsaved(TranscriptionJob)
+    // A waiting recording's folder goes to the Trash (LTR-91).
+    case trashRecording(PendingInput)
 }
 
 struct ContentView: View {
@@ -258,13 +260,23 @@ struct ContentView: View {
             NSWorkspace.shared.activateFileViewerSelecting([folder.url])
         case .discardUnsaved(let job):
             queue.dismiss(job)
+        case .trashRecording(let input):
+            attempt("Couldn’t move “\(input.name)” to the Trash") {
+                try queue.trashRecording(input)
+                refreshLibrary(recheckFolder: false)
+            }
         case .failure:
             break
         }
     }
 
     private func attempt(_ title: String, _ work: () throws -> Void) {
-        do { try work() } catch { prompt = .failure(title: title, reason: error.localizedDescription) }
+        do { try work() } catch {
+            // Called from an alert's button, the alert clears `prompt` after the action
+            // returns, so the failure is shown on the next turn of the run loop (LTR-91).
+            let failure = LibraryPrompt.failure(title: title, reason: error.localizedDescription)
+            Task { @MainActor in prompt = failure }
+        }
     }
 
     // A folder was renamed: an open transcript inside it follows to its new path.
@@ -564,10 +576,16 @@ struct ContentView: View {
             .disabled(needsModel)
 
             HStack(spacing: 10) {
-                Button("Remove") { queue.discard(input) }
-                    .help(input.recording != nil
-                          ? "Don’t transcribe it now. The recording stays in your library folder."
-                          : "Don’t transcribe it. The original is not changed.")
+                Button("Remove") {
+                    attempt("“\(input.name)” will be offered again next time") { try queue.discard(input) }
+                }
+                .help(input.recording != nil
+                      ? "Don’t transcribe it. The recording stays in your library folder and isn’t offered again."
+                      : "Don’t transcribe it. The original is not changed.")
+                if input.recording != nil {
+                    Button("Move to Trash…") { prompt = .trashRecording(input) }
+                        .help("Move the recording’s folder to the Trash. You can restore it from the Trash.")
+                }
                 Button("Add Files…", action: chooseFiles)
                 if queue.pending.count > 1 {
                     Text("\(queue.pending.count - 1) more waiting")
@@ -1100,7 +1118,7 @@ private struct LibraryPromptModifier: ViewModifier {
                 TextField("Name", text: $text)
                 Button("Create") { commit(current) }
                 Button("Cancel", role: .cancel) {}
-            case .trash, .trashFolder:
+            case .trash, .trashFolder, .trashRecording:
                 Button("Move to Trash", role: .destructive) { commit(current) }
                 Button("Cancel", role: .cancel) {}
             case .folderNeedsReview:
@@ -1126,6 +1144,7 @@ private struct LibraryPromptModifier: ViewModifier {
         case .trashFolder(let folder, _): "Move the folder “\(folder.name)” to the Trash?"
         case .folderNeedsReview(let folder, _): "“\(folder.name)” Has Other Files"
         case .discardUnsaved: "Discard the unsaved transcript?"
+        case .trashRecording(let input): "Move “\(input.name)” to the Trash?"
         case .failure(let title, _): title
         case nil: ""
         }
@@ -1147,6 +1166,8 @@ private struct LibraryPromptModifier: ViewModifier {
             return "It contains items LocalScript didn’t create: \(shown)\(more). Nothing was moved. Look through the folder in Finder first."
         case .discardUnsaved(let job):
             return "“\(job.displayName)” was transcribed but not saved. Use Save Transcript… to keep it; dismissing it loses the transcript."
+        case .trashRecording:
+            return "The recording’s folder and its audio go to the Trash without being transcribed. You can restore it from the Trash."
         case .failure(_, let reason): return reason
         }
     }

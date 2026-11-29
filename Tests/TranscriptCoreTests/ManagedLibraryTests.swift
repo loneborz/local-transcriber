@@ -820,3 +820,83 @@ final class NewBadgeTests: ManagedLibraryCase {
         return url
     }
 }
+
+// LTR-91: Remove is remembered in the recording's entry.json; Move to Trash only
+// takes a recording folder the app created.
+final class DismissedRecordingTests: ManagedLibraryCase {
+    func makeFolder(_ name: String) throws -> URL {
+        let url = folder.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        return url
+    }
+
+    @discardableResult
+    func makeRecording(_ name: String, dismissed: Bool = false) throws -> URL {
+        let entry = try makeFolder(name)
+        try EntryMetadata.create(EntryMetadata(createdAt: created, dismissed: dismissed), entry)
+        try write("audio", "\(name)/\(name).m4a")
+        return entry
+    }
+
+    func testTheFlagIsOmittedWhenFalseAndOldFilesReadAsNotDismissed() throws {
+        let text = String(decoding: try EntryMetadata(createdAt: nil, dismissed: true).encoded(), as: UTF8.self)
+        XCTAssertTrue(text.contains("\"dismissed\" : true"))
+        XCTAssertFalse(String(decoding: try EntryMetadata(createdAt: nil).encoded(), as: UTF8.self).contains("dismissed"))
+        XCTAssertEqual(EntryMetadata.decode(Data(#"{"schemaVersion":1}"#.utf8)).metadata?.dismissed, false)
+        XCTAssertEqual(EntryMetadata.decode(Data(#"{"schemaVersion":1,"dismissed":"yes"}"#.utf8)), .unreadable)
+    }
+
+    func testADismissedRecordingIsNotOfferedAndItsAudioIsUntouched() throws {
+        let entry = try makeRecording("Recording A (recovered, incomplete)")
+        try makeRecording("Recording B")
+        let audio = entry.appendingPathComponent("Recording A (recovered, incomplete).m4a")
+        let before = try sha(audio)
+
+        try LibraryOperations.dismissRecording(at: entry)
+
+        XCTAssertEqual(try scan().untranscribed.map(\.folder.lastPathComponent), ["Recording B"])
+        XCTAssertEqual(try sha(audio), before)
+        XCTAssertEqual(EntryMetadata.read(in: entry).metadata, EntryMetadata(createdAt: created, dismissed: true),
+                       "only the flag changes")
+        XCTAssertEqual(try scan().folders, [], "still not an organization folder")
+    }
+
+    func testDismissingAMissingFolderOrAnUnreadableFileChangesNothing() throws {
+        XCTAssertThrowsError(try LibraryOperations.dismissRecording(at: folder.appendingPathComponent("Gone"))) {
+            XCTAssertEqual($0 as? LibraryError, .missing("Gone"))
+        }
+        let file = try write("garbage", "R/entry.json")
+        try write("audio", "R/R.m4a")
+        XCTAssertThrowsError(try LibraryOperations.dismissRecording(at: file.deletingLastPathComponent()))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "garbage")
+    }
+
+    func testOnlyAnAppCreatedRecordingFolderGoesToTheTrash() throws {
+        var trashed: [String] = []
+        let trasher: (URL) throws -> Void = { trashed.append($0.lastPathComponent) }
+
+        let plain = try makeRecording("Plain")
+        try write("{}", "Plain/bookmarks.json")
+        try LibraryOperations.trashRecording(at: plain, using: trasher)
+        XCTAssertEqual(trashed, ["Plain"])
+
+        let foreign = try makeRecording("Foreign")
+        try write("mine", "Foreign/notes.txt")
+        XCTAssertThrowsError(try LibraryOperations.trashRecording(at: foreign, using: trasher)) {
+            XCTAssertEqual($0 as? LibraryError, .folderHasOtherFiles("Foreign"))
+        }
+        let stray = try makeRecording("Stray")
+        try write("not a transcript", "Stray/draft.md")
+        XCTAssertThrowsError(try LibraryOperations.trashRecording(at: stray, using: trasher))
+
+        try makeEntry("Done")
+        XCTAssertThrowsError(try LibraryOperations.trashRecording(at: folder.appendingPathComponent("Done"), using: trasher)) {
+            XCTAssertEqual($0 as? LibraryError, .notARecording("Done"))
+        }
+        let noMetadata = try makeFolder("Loose")
+        try write("audio", "Loose/Loose.m4a")
+        XCTAssertThrowsError(try LibraryOperations.trashRecording(at: noMetadata, using: trasher))
+        XCTAssertThrowsError(try LibraryOperations.trashRecording(at: folder.appendingPathComponent("Gone"), using: trasher))
+        XCTAssertEqual(trashed, ["Plain"], "nothing else was trashed")
+    }
+}

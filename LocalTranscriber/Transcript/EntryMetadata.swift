@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
 //   "createdAt": "2026-10-16T12:00:00Z",   (omitted when unknown)
 //   "pinned": true,                        (omitted when false)
 //   "archived": true,                      (omitted when false)
-//   "unopened": true                       (omitted when false)
+//   "unopened": true,                      (omitted when false)
+//   "dismissed": true                      (omitted when false)
 // }
 //
 // `createdAt` is written once, at creation: the start of a recording, the moment
@@ -18,7 +19,9 @@ import UniformTypeIdentifiers
 // YouTube link was acquired. It is never the file modification date. The title is the folder
 // name and is not stored. `unopened` marks a transcript the app saved and nobody has
 // opened yet (the "New" badge): set when a transcription is saved, cleared when the
-// transcript is opened. An entry without it was never new.
+// transcript is opened. An entry without it was never new. `dismissed` marks a
+// recording without a transcript that the user removed from the queue (LTR-91): the
+// library no longer offers it for transcription. It has no effect on a transcript.
 nonisolated struct EntryMetadata: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
     static let fileName = "entry.json"
@@ -30,16 +33,19 @@ nonisolated struct EntryMetadata: Codable, Equatable, Sendable {
     var pinned: Bool
     var archived: Bool
     var unopened: Bool
+    var dismissed: Bool
 
-    init(createdAt: Date?, pinned: Bool = false, archived: Bool = false, unopened: Bool = false) {
+    init(createdAt: Date?, pinned: Bool = false, archived: Bool = false, unopened: Bool = false,
+         dismissed: Bool = false) {
         schemaVersion = Self.currentSchemaVersion
         self.createdAt = createdAt
         self.pinned = pinned
         self.archived = archived
         self.unopened = unopened
+        self.dismissed = dismissed
     }
 
-    private enum Keys: String, CodingKey { case schemaVersion, createdAt, pinned, archived, unopened }
+    private enum Keys: String, CodingKey { case schemaVersion, createdAt, pinned, archived, unopened, dismissed }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -48,6 +54,7 @@ nonisolated struct EntryMetadata: Codable, Equatable, Sendable {
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         unopened = try c.decodeIfPresent(Bool.self, forKey: .unopened) ?? false
+        dismissed = try c.decodeIfPresent(Bool.self, forKey: .dismissed) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -57,6 +64,7 @@ nonisolated struct EntryMetadata: Codable, Equatable, Sendable {
         if pinned { try c.encode(true, forKey: .pinned) }
         if archived { try c.encode(true, forKey: .archived) }
         if unopened { try c.encode(true, forKey: .unopened) }
+        if dismissed { try c.encode(true, forKey: .dismissed) }
     }
 
     // Deterministic: sorted keys, trailing newline.
@@ -203,6 +211,7 @@ nonisolated enum LibraryError: LocalizedError, Equatable {
     case missing(String)
     case tooManyCollisions
     case folderHasOtherFiles(String)
+    case notARecording(String)
 
     var errorDescription: String? {
         switch self {
@@ -213,6 +222,7 @@ nonisolated enum LibraryError: LocalizedError, Equatable {
         case .metadataUnreadable: "The entry’s entry.json can’t be read, so it was left as it is."
         case .metadataUnsupported: "The entry’s entry.json is from a newer version, so it was left as it is."
         case .folderHasOtherFiles(let name): "“\(name)” holds files that LocalScript didn’t create, so it wasn’t moved to the Trash."
+        case .notARecording(let name): "“\(name)” is not a recording waiting for a transcript, so it wasn’t moved to the Trash."
         case .tooManyCollisions: "Too many items with this name already exist."
         case .missing(let name): "“\(name)” is no longer there. Refresh the library."
         }
