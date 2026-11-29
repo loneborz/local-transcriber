@@ -35,6 +35,10 @@ struct TranscriptReviewView: View {
     @State private var currentMatch: Int?
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ReviewDisplay.textSizeKey) private var textSize = ReviewDisplay.defaultTextSize
+    @AppStorage(ReviewDisplay.timestampsKey) private var showsLineTimestamps = ReviewDisplay.showsTimestampsByDefault
+
+    private var transcriptFont: Font { .system(size: CGFloat(textSize.pointSize)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -169,10 +173,11 @@ struct TranscriptReviewView: View {
                             case .timed(let lines):
                                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                                     TimedLineRow(
-                                        line: line,
-                                        text: highlighted(line.text, row: index),
+                                        text: highlighted(line.text, row: index) ?? AttributedString(line.text),
+                                        font: transcriptFont,
+                                        timestamp: ReviewLineTimestamp(line, playableDuration: canSeek ? player.duration : nil),
+                                        showsTimestamp: showsLineTimestamps,
                                         isActive: ownsPlayer && player.activeLine == index,
-                                        canSeek: canSeek && line.start != nil,
                                         onSeek: { seek(to: line, proxy: proxy) }
                                     )
                                     .id(index)
@@ -185,8 +190,10 @@ struct TranscriptReviewView: View {
                                     emptyTranscript
                                 }
                                 ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                                    MarkdownBlockRow(block: block, text: highlighted(block.text, row: index))
-                                        .id(index)
+                                    MarkdownBlockRow(
+                                        block: block, text: highlighted(block.text, row: index), font: transcriptFont
+                                    )
+                                    .id(index)
                                 }
                             }
                         }
@@ -300,6 +307,16 @@ struct TranscriptReviewView: View {
             .disabled(matches.isEmpty)
             .help("Next match (⌘G)")
             .accessibilityLabel("Next match")
+
+            Menu("View Options") {
+                Picker("Text Size", selection: $textSize) {
+                    ForEach(ReviewTextSize.allCases, id: \.self) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                Toggle("Show Line Timestamps", isOn: $showsLineTimestamps)
+            }
+            .fixedSize()
         }
     }
 
@@ -538,42 +555,48 @@ struct TranscriptReviewView: View {
 // A sidecar-derived line: its start time (a button when the audio can be played
 // from there), then the text. The active line is marked with the system accent.
 private struct TimedLineRow: View {
-    let line: ReviewLine
-    // The text with search highlights; nil when the line has no match.
-    let text: AttributedString?
+    let text: AttributedString
+    let font: Font
+    let timestamp: ReviewLineTimestamp
+    let showsTimestamp: Bool
     let isActive: Bool
-    let canSeek: Bool
     let onSeek: () -> Void
 
-    private var time: String? { line.start.map(TimestampFormat.string) }
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var canSeek: Bool { timestamp.seekLabel != nil }
+    private var increasedContrast: Bool { contrast == .increased }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if canSeek, let time {
-                Button(action: onSeek) {
-                    Text(time)
-                        .font(.caption.monospacedDigit())
-                        .underline(true, color: .secondary.opacity(0.5))
-                        .frame(width: 52, alignment: .trailing)
+            if showsTimestamp {
+                Group {
+                    if let time = timestamp.text, let label = timestamp.seekLabel {
+                        playButton(label) { Text(time).underline() }
+                    } else {
+                        Text(timestamp.text ?? "")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(timestamp.text == nil)
+                    }
                 }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .foregroundStyle(.secondary)
-                .help("Play from \(time)")
-                .accessibilityLabel("Play from \(time)")
-            } else {
-                Text(time ?? "")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 52, alignment: .trailing)
-                    .accessibilityHidden(time == nil)
+                .font(.caption.monospacedDigit())
+                .frame(width: 64, alignment: .trailing)
             }
-            Text(text ?? AttributedString(line.text))
+            Text(text)
+                .font(font)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if !showsTimestamp, let label = timestamp.seekLabel {
+                playButton(label) {
+                    Image(systemName: "play.fill")
+                        .font(.caption)
+                        .frame(width: 18)
+                }
+            }
         }
         .padding(.vertical, 4)
-        .padding(.horizontal, 4)
+        .padding(.leading, showsTimestamp ? 4 : 10)
+        .padding(.trailing, 4)
         // A click anywhere on a seekable line plays from it. Dragging to select
         // text is not a tap, so selection is left alone; the extra clicks of a
         // double or triple click (word or line selection) do not seek again.
@@ -585,14 +608,27 @@ private struct TimedLineRow: View {
         .background {
             if isActive {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.accentColor.opacity(0.18))
+                    .fill(Color.accentColor.opacity(increasedContrast ? 0.32 : 0.24))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, 3)
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: increasedContrast ? 5 : 4)
+                            .padding(.vertical, 3)
                     }
             }
         }
         .accessibilityElement(children: canSeek ? .contain : .combine)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityValue(isActive ? "Current playback line" : "")
+    }
+
+    private func playButton<Label: View>(_ label: String, @ViewBuilder content: () -> Label) -> some View {
+        Button(action: onSeek, label: content)
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .foregroundStyle(.primary)
+            .help(label)
+            .accessibilityLabel(label)
     }
 }
 
@@ -607,6 +643,7 @@ private struct MarkdownBlockRow: View {
     let block: TranscriptMarkdown.Block
     // The text with search highlights; nil when the block has no match.
     let text: AttributedString?
+    let font: Font
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -618,6 +655,7 @@ private struct MarkdownBlockRow: View {
             }
             if !block.text.isEmpty {
                 Text(text ?? AttributedString(block.text))
+                    .font(font)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
