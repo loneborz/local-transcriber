@@ -2,6 +2,15 @@ import XCTest
 @testable import TranscriptCore
 
 final class ReviewDisplayTests: XCTestCase {
+    // LTR-92: the timestamp column is as wide as this transcript's widest time.
+    func testGutterTemplateFollowsTheWidestTimestamp() {
+        XCTAssertEqual(ReviewDisplay.gutterTemplate(for: ["0:00", "0:12", "9:59"]), "0:00")
+        XCTAssertEqual(ReviewDisplay.gutterTemplate(for: ["0:05", "12:40", nil]), "00:00")
+        XCTAssertEqual(ReviewDisplay.gutterTemplate(for: ["59:59", "1:00:01"]), "0:00:00")
+        XCTAssertEqual(ReviewDisplay.gutterTemplate(for: [nil, TimestampFormat.unavailable]), "--:--")
+        XCTAssertEqual(ReviewDisplay.gutterTemplate(for: []), "0:00")
+    }
+
     func testApprovedSizesAndDefaults() {
         XCTAssertEqual(ReviewTextSize.allCases.map(\.rawValue), ["small", "medium", "large"])
         XCTAssertEqual(ReviewTextSize.allCases.map(\.pointSize), [12, 14, 17])

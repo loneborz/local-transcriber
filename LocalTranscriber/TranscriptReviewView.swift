@@ -207,18 +207,24 @@ struct TranscriptReviewView: View {
                             switch review.body {
                             case .timed(let lines):
                                 let anchored = Dictionary(grouping: placed.filter { $0.line != nil }) { $0.line! }
+                                let gutter = ReviewDisplay.gutterTemplate(for: lines.map { $0.start.map(TimestampFormat.string) })
                                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                                     // Bookmarks above their line, outside the row's tap area and
                                     // independent of the timestamp gutter (LTR-53).
                                     if let marks = anchored[index] {
-                                        BookmarkStrip(title: nil, placed: marks, canPlay: canSeek) { seek(to: $0, proxy: proxy) }
-                                            .padding(.leading, showsLineTimestamps ? 84 : 10)
+                                        // Starts where the line's text starts (LTR-92).
+                                        HStack(spacing: TimedLineRow.spacing) {
+                                            if showsLineTimestamps { TimedLineRow.gutter(gutter) }
+                                            BookmarkStrip(title: nil, placed: marks, canPlay: canSeek) { seek(to: $0, proxy: proxy) }
+                                        }
+                                        .padding(.leading, TimedLineRow.leadingInset)
                                     }
                                     TimedLineRow(
                                         text: highlighted(line.text, row: index) ?? AttributedString(line.text),
                                         font: transcriptFont,
                                         timestamp: ReviewLineTimestamp(line, playableDuration: canSeek ? player.duration : nil),
                                         showsTimestamp: showsLineTimestamps,
+                                        gutter: gutter,
                                         isActive: ownsPlayer && player.activeLine == index,
                                         onSeek: { seek(to: line, proxy: proxy) }
                                     )
@@ -678,28 +684,43 @@ private struct TimedLineRow: View {
     let font: Font
     let timestamp: ReviewLineTimestamp
     let showsTimestamp: Bool
+    // ReviewDisplay.gutterTemplate of the transcript: sizes the timestamp column.
+    let gutter: String
     let isActive: Bool
     let onSeek: () -> Void
 
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovering = false
+
+    // Clear of the active line's leading bar; also where text starts without timestamps.
+    static let leadingInset: CGFloat = 10
+    static let spacing: CGFloat = 12
+    static let timestampFont = Font.caption.monospacedDigit()
+
+    // The column's width: the widest timestamp, drawn but never shown or read.
+    static func gutter(_ template: String) -> some View {
+        Text(template).font(timestampFont).hidden().accessibilityHidden(true)
+    }
 
     private var canSeek: Bool { timestamp.seekLabel != nil }
     private var increasedContrast: Bool { contrast == .increased }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
             if showsTimestamp {
-                Group {
+                // Right-aligned in a column as wide as the transcript's widest time (LTR-92).
+                ZStack(alignment: .trailing) {
+                    Self.gutter(gutter)
                     if let time = timestamp.text, let label = timestamp.seekLabel {
-                        playButton(label) { Text(time).underline() }
+                        playButton(label) { Text(time) }
+                            .foregroundStyle(timestampStyle)
                     } else {
                         Text(timestamp.text ?? "")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.tertiary)
                             .accessibilityHidden(timestamp.text == nil)
                     }
                 }
-                .font(.caption.monospacedDigit())
-                .frame(width: 64, alignment: .trailing)
+                .font(Self.timestampFont)
             }
             Text(text)
                 .font(font)
@@ -711,16 +732,19 @@ private struct TimedLineRow: View {
                         .font(.caption)
                         .frame(width: 18)
                 }
+                .foregroundStyle(.primary)
             }
         }
         .padding(.vertical, 4)
-        .padding(.leading, showsTimestamp ? 4 : 10)
+        .padding(.leading, Self.leadingInset)
         .padding(.trailing, 4)
         // A click anywhere on a seekable line plays from it. Dragging to select
         // text is not a tap, so selection is left alone; the extra clicks of a
         // double or triple click (word or line selection) do not seek again.
         // Simultaneous because selectable text swallows a plain onTapGesture.
         .contentShape(Rectangle())
+        // The whole line seeks, so hovering it is what brightens its timestamp.
+        .onHover { hovering = canSeek && $0 }
         .simultaneousGesture(TapGesture().onEnded {
             if canSeek, (NSApp.currentEvent?.clickCount ?? 1) <= 1 { onSeek() }
         })
@@ -741,11 +765,18 @@ private struct TimedLineRow: View {
         .accessibilityValue(isActive ? "Current playback line" : "")
     }
 
+    // Quiet at rest, no underline (doc-2, LTR-92): secondary ink, the primary ink
+    // while the line is hovered, and the accent of the active-line bar while it plays.
+    private var timestampStyle: AnyShapeStyle {
+        if isActive { AnyShapeStyle(Color.accentColor) }
+        else if hovering { AnyShapeStyle(.primary) }
+        else { AnyShapeStyle(.secondary) }
+    }
+
     private func playButton<Label: View>(_ label: String, @ViewBuilder content: () -> Label) -> some View {
         Button(action: onSeek, label: content)
             .buttonStyle(.plain)
             .pointerStyle(.link)
-            .foregroundStyle(.primary)
             .help(label)
             .accessibilityLabel(label)
     }
