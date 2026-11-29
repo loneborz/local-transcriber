@@ -73,6 +73,7 @@ final class LibraryStore {
             folders = scanned.folders
             untranscribed = scanned.untranscribed
             loadError = nil
+            if let root = folder { updateIcons { $0.prune(keeping: scanned.folders.map(\.url), in: root) } }
             let milliseconds = Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000
             Self.log.info("library scan: \(scanned.items.count, privacy: .public) transcripts in \(milliseconds, format: .fixed(precision: 1), privacy: .public) ms")
         case .failure(let error):
@@ -135,6 +136,7 @@ final class LibraryStore {
             moved.group = item.group == nil ? nil : renamed.url
             return moved
         }
+        if let root = self.folder { updateIcons { $0.rename(folder.url, to: renamed.url, in: root) } }
         folders = folders.map { $0.id == folder.id ? renamed : $0 }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         changed()
@@ -143,6 +145,7 @@ final class LibraryStore {
 
     func trashFolder(_ folder: LibraryFolder) throws {
         try LibraryOperations.trashFolder(folder)
+        if let root = self.folder { updateIcons { $0.set(nil, for: folder.url, in: root) } }
         items.removeAll { $0.markdownURL.path.hasPrefix(folder.url.path + "/") }
         folders.removeAll { $0.id == folder.id }
         changed()
@@ -155,6 +158,28 @@ final class LibraryStore {
         folders.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         changed()
         return created
+    }
+
+    // MARK: folder icons (LTR-94)
+    //
+    // Kept in the app's preferences, never in the output folder; the sidebar reads
+    // them with @AppStorage, so every window updates.
+
+    func icon(for folder: LibraryFolder) -> FolderIcon? {
+        guard let root = self.folder else { return nil }
+        return FolderIconStore(data: UserDefaults.standard.data(forKey: FolderIconStore.defaultsKey)).icon(for: folder.url, in: root)
+    }
+
+    func setIcon(_ icon: FolderIcon?, for folder: LibraryFolder) {
+        guard let root = self.folder else { return }
+        updateIcons { $0.set(icon, for: folder.url, in: root) }
+    }
+
+    private func updateIcons(_ change: (inout FolderIconStore) -> Void) {
+        let before = FolderIconStore(data: UserDefaults.standard.data(forKey: FolderIconStore.defaultsKey))
+        var icons = before
+        change(&icons)
+        if icons != before { UserDefaults.standard.set(icons.encoded(), forKey: FolderIconStore.defaultsKey) }
     }
 
     @discardableResult

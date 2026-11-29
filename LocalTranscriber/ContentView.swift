@@ -31,7 +31,6 @@ struct WindowAction: Equatable {
 // A question the library asks before it acts, or a failure it reports.
 private enum LibraryPrompt {
     case rename(LibraryTranscript)
-    case newFolder(moving: LibraryTranscript?)
     case trash(LibraryTranscript)
     case renameFolder(LibraryFolder)
     case trashFolder(LibraryFolder, entries: Int)
@@ -53,6 +52,7 @@ struct ContentView: View {
     @State private var isTargeted = false
     @FocusState private var isImportZoneFocused: Bool
     @State private var notice: String?
+    @State private var folderSheet: FolderSheetRequest?
     @State private var library = LibraryStore()
     @State private var selection: SidebarSelection? = .newTranscription
     // Bumped when the List deselects the selected row, so it draws the selection again.
@@ -126,6 +126,12 @@ struct ContentView: View {
         .focusedSceneValue(\.libraryCommands, LibraryCommands(
             window: windowID, selected: selectedTranscript, canCreateFolder: destination.isReady, request: handle))
         .modifier(LibraryPromptModifier(prompt: $prompt, text: $promptText, commit: commit))
+        // New Folder and Edit Icon… (LTR-94): name, icon and tint in one sheet.
+        .sheet(item: $folderSheet) { request in
+            FolderIconSheet(request: request, initial: { if case .edit(let folder) = request { library.icon(for: folder) } else { nil } }()) { name, icon in
+                finishFolderSheet(request, name: name, icon: icon)
+            }
+        }
         // Another window changed files: look again.
         .onReceive(NotificationCenter.default.publisher(for: .libraryDidChange)) { note in
             if (note.object as? LibraryStore) !== library { refreshLibrary(recheckFolder: false) }
@@ -203,8 +209,9 @@ struct ContentView: View {
             promptText = item.title
             prompt = .rename(item)
         case .newFolder(let moving):
-            promptText = ""
-            prompt = .newFolder(moving: moving)
+            folderSheet = .new(moving: moving)
+        case .editFolderIcon(let folder):
+            folderSheet = .edit(folder)
         case .trash(let item):
             prompt = .trash(item)
         case .togglePin(let item):
@@ -234,11 +241,6 @@ struct ContentView: View {
         switch prompt {
         case .rename(let item):
             attempt("Couldn’t rename “\(item.title)”") { follow(item, to: try library.rename(item, to: promptText)) }
-        case .newFolder(let moving):
-            attempt("Couldn’t create the folder") {
-                let folder = try library.createFolder(named: promptText)
-                if let moving { follow(moving, to: try library.move(moving, to: folder)) }
-            }
         case .trash(let item):
             attempt("Couldn’t move “\(item.title)” to the Trash") {
                 try library.trash(item)
@@ -267,6 +269,19 @@ struct ContentView: View {
             }
         case .failure:
             break
+        }
+    }
+
+    private func finishFolderSheet(_ request: FolderSheetRequest, name: String, icon: FolderIcon?) {
+        switch request {
+        case .new(let moving):
+            attempt("Couldn’t create the folder") {
+                let folder = try library.createFolder(named: name)
+                library.setIcon(icon, for: folder)
+                if let moving { follow(moving, to: try library.move(moving, to: folder)) }
+            }
+        case .edit(let folder):
+            library.setIcon(icon, for: folder)
         }
     }
 
@@ -1114,10 +1129,6 @@ private struct LibraryPromptModifier: ViewModifier {
                 TextField("Name", text: $text)
                 Button("Rename") { commit(current) }
                 Button("Cancel", role: .cancel) {}
-            case .newFolder:
-                TextField("Name", text: $text)
-                Button("Create") { commit(current) }
-                Button("Cancel", role: .cancel) {}
             case .trash, .trashFolder, .trashRecording:
                 Button("Move to Trash", role: .destructive) { commit(current) }
                 Button("Cancel", role: .cancel) {}
@@ -1139,7 +1150,6 @@ private struct LibraryPromptModifier: ViewModifier {
         switch prompt {
         case .rename: "Rename Transcript"
         case .renameFolder: "Rename Folder"
-        case .newFolder(let moving): moving == nil ? "New Folder" : "New Folder and Move"
         case .trash(let item): "Move “\(item.title)” to the Trash?"
         case .trashFolder(let folder, _): "Move the folder “\(folder.name)” to the Trash?"
         case .folderNeedsReview(let folder, _): "“\(folder.name)” Has Other Files"
@@ -1154,7 +1164,6 @@ private struct LibraryPromptModifier: ViewModifier {
         switch prompt {
         case .rename: return "Renames the folder and its Markdown file. The transcript itself is not changed."
         case .renameFolder: return "The transcripts inside keep their names and contents."
-        case .newFolder: return "Creates a folder in the output folder."
         case .trash:
             return "The transcript and its timing data and audio go with it. You can restore it from the Trash."
         case .trashFolder(_, let entries):

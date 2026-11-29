@@ -26,7 +26,7 @@ let package = Package(
                 "RecordingRecovery.swift",
                 "SettingsView.swift", "Theme.swift", "TranscriptReviewView.swift",
                 "TranscriptionService.swift", "WhisperDeveloperMenu.swift", "WhisperTranscriptionService.swift",
-                "WorkspaceSidebar.swift",
+                "WorkspaceSidebar.swift", "FolderIconSheet.swift",
             ],
             sources: ["Transcript", "WhisperModelStore.swift", "WhisperLocalTokenizer.swift"],
             // Same as the app target (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor).
