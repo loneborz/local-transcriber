@@ -34,6 +34,7 @@ enum LibraryRequest {
     case newFolder(moving: LibraryTranscript?)
     case trash(LibraryTranscript)
     case renameFolder(LibraryFolder)
+    case editFolderIcon(LibraryFolder)
     case trashFolder(LibraryFolder)
 }
 
@@ -67,6 +68,8 @@ struct WorkspaceSidebar: View {
     let onRequest: (LibraryRequest) -> Void
 
     @State private var collapsedFolders: Set<String> = []
+    // Folder icons (LTR-94), stored in the app's preferences; any window's change shows here.
+    @AppStorage(FolderIconStore.defaultsKey) private var iconData = Data()
     @State private var archiveExpanded = false
     // The folder a drag is currently over, for the quiet highlight.
     @State private var dropTarget: String?
@@ -206,12 +209,14 @@ struct WorkspaceSidebar: View {
         ) {
             ForEach(group.entries) { row($0, showsFolder: false, tag: .transcript($0.id)) }
         } label: {
-            folderLabel(group.folder)
+            folderLabel(group.folder, icon: library.folder.flatMap {
+                FolderIconStore(data: iconData).icon(for: group.folder.url, in: $0)
+            })
         }
     }
 
-    private func folderLabel(_ folder: LibraryFolder) -> some View {
-        Label(folder.name, systemImage: "folder")
+    private func folderLabel(_ folder: LibraryFolder, icon: FolderIcon?) -> some View {
+        Label { Text(folder.name) } icon: { FolderBadge(icon: icon) }
             .font(.callout)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -236,6 +241,7 @@ struct WorkspaceSidebar: View {
             }
             .contextMenu {
                 Button("Rename Folder…") { onRequest(.renameFolder(folder)) }
+                Button("Edit Icon…") { onRequest(.editFolderIcon(folder)) }
                 Button("Reveal in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([folder.url])
                 }
