@@ -2,22 +2,7 @@ import AVFoundation
 import os
 import Speech
 
-enum TranscriptionPhase: Sendable {
-    case preparingVideo
-    case preparingLanguage
-    // Whisper: loading the model; the first load compiles it for this Mac.
-    case preparingModel
-    case transcribing
-
-    var label: String {
-        switch self {
-        case .preparingVideo: "Preparing audio…"
-        case .preparingLanguage: "Preparing language…"
-        case .preparingModel: "Preparing Whisper model…"
-        case .transcribing: "Transcribing…"
-        }
-    }
-}
+// TranscriptionPhase lives in Transcript/JobRules.swift (pure, tested).
 
 enum TranscriptionService {
     private static let log = Logger(subsystem: "nl.wavesweb.LocalTranscriber", category: "assets")
@@ -106,10 +91,18 @@ enum TranscriptionService {
         async let segments = try await collectSegments()
 
         onPhaseChange(.transcribing)
-        if let lastSample = try await analyzer.analyzeSequence(from: file) {
-            try await analyzer.finalizeAndFinish(through: lastSample)
-        } else {
-            await analyzer.cancelAndFinishNow()
+        // Cancelling the job stops the analyzer at once (LTR-81). Without this the
+        // analyzer read on to the end of the file while the result stream had already
+        // stopped, and the call returned a cut-off transcript as if it were complete
+        // (measured in LTR-80).
+        try await withTaskCancellationHandler {
+            if let lastSample = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: lastSample)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } onCancel: {
+            Task { await analyzer.cancelAndFinishNow() }
         }
 
         let sampleRate = file.processingFormat.sampleRate
@@ -118,6 +111,8 @@ enum TranscriptionService {
             : nil
 
         let collected = try await segments
+        // The result stream ends quietly when cancelled: never return what it collected.
+        try Task.checkCancellation()
         return Transcript(
             sourceURL: url,
             localeIdentifier: transcriptLocaleIdentifier,
@@ -156,10 +151,11 @@ enum TranscriptionService {
     ) async throws -> PreparedAudio {
         switch url.pathExtension.lowercased() {
         case "mp4", "mov":
-            let outputURL = FileManager.default.temporaryDirectory
+            let outputURL = exportDirectory
                 .appendingPathComponent(UUID().uuidString)
                 .appendingPathExtension("m4a")
             onPhaseChange(.preparingVideo)
+            try FileManager.default.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
             do {
                 let duration = try await exportAudio(from: url, to: outputURL)
                 return PreparedAudio(url: outputURL, sourceDuration: duration, isTemporary: true)
@@ -169,6 +165,23 @@ enum TranscriptionService {
             }
         default:
             return PreparedAudio(url: url, sourceDuration: nil, isTemporary: false)
+        }
+    }
+
+    // Video audio is exported here; whatever a crash or force-quit left is removed at
+    // launch (`sweepStaleExports`), when no job can be using it.
+    static var exportDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("LocalTranscriber-export", isDirectory: true)
+    }
+
+    // Also removes the exports of builds before LTR-81, which wrote "<UUID>.m4a"
+    // straight into the app's temporary directory.
+    static func sweepStaleExports() {
+        try? FileManager.default.removeItem(at: exportDirectory)
+        let temporary = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
+        where StagedRecording.isStaleExport(name: name) {
+            try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
         }
     }
 

@@ -8,8 +8,8 @@ import WhisperKit
 // (Contents/Resources/WhisperTokenizer). WhisperKit's download is off, and the
 // app loads the tokenizer itself (LocalWhisperTokenizer, LocalWhisperKit), so
 // WhisperKit's tokenizer loader and its network fallback are never used. Audio is
-// loaded whole (WhisperKit's incremental loading is not adopted). Never falls
-// back to Apple Speech.
+// loaded whole (WhisperKit's incremental loading is not adopted), into an array
+// sized up front (`loadAudio`). Never falls back to Apple Speech.
 enum WhisperTranscriptionService {
     private nonisolated static let log = Logger(subsystem: "nl.wavesweb.LocalTranscriber", category: "whisper")
     nonisolated static let transcriber = TranscriptTranscriber.whisperLargeV3Turbo
@@ -123,7 +123,7 @@ enum WhisperTranscriptionService {
         let start = ContinuousClock.now
         let results: [TranscriptionResult]
         do {
-            results = try await kit.transcribe(audioPath: audioURL.path, decodeOptions: options)
+            results = try await kit.transcribe(audioArray: try loadAudio(audioURL), decodeOptions: options)
         } catch {
             await kit.unloadModels()
             throw error
@@ -138,6 +138,34 @@ enum WhisperTranscriptionService {
                 words: segment.words?.map { WhisperWord(text: $0.word, start: $0.start, end: $0.end) }
             )
         }
+    }
+}
+
+extension WhisperTranscriptionService {
+    // The whole file as 16 kHz mono samples, as WhisperKit's full-file loading reads
+    // it (its own `AudioProcessor.loadAudio`, 10 minutes at a time), but into an
+    // array reserved to its final size. WhisperKit's `loadAudioAsFloatArray` grows its
+    // array as it goes and held 1.84 GB for 3 h of audio; this holds 0.67 GB, and a
+    // whole 3 h job peaked at 0.84 GB (LTR-80).
+    nonisolated static func loadAudio(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let rate = file.fileFormat.sampleRate
+        guard rate > 0 else { return [] }
+        let duration = Double(file.length) / rate
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(duration * Double(WhisperKit.sampleRate)) + WhisperKit.sampleRate)
+        var start = 0.0
+        while start < duration {
+            try Task.checkCancellation()
+            let end = min(start + 600, duration)
+            try autoreleasepool {
+                let buffer = try AudioProcessor.loadAudio(fromFile: file, startTime: start, endTime: end)
+                guard let channel = buffer.floatChannelData?[0] else { return }
+                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+            }
+            start = end
+        }
+        return samples
     }
 }
 

@@ -13,6 +13,10 @@ import SwiftUI
         AppAppearance.apply()
         QuitGuard.destination = destination
         YouTubeAcquirer.sweepStaleDirectories()
+        // Likewise for video audio exports; a staged recording is recovered instead
+        // (RecordingRecovery, run once launching has finished, LTR-81).
+        TranscriptionService.sweepStaleExports()
+        RecordingRecovery.collectLeftovers()
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,

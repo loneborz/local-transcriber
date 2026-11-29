@@ -345,7 +345,8 @@ struct ContentView: View {
                 } else {
                     queue.dismiss(job)
                 }
-            }
+            },
+            cancel: { queue.cancel($0) }
         )
     }
 
@@ -414,7 +415,7 @@ struct ContentView: View {
     }
 
     private var hasMessages: Bool {
-        recorder.silenceWarning != nil || recorder.error != nil || recorder.unsavedRecording != nil || notice != nil
+        recorder.silenceWarning != nil || recorder.interruption != nil || recorder.error != nil || recorder.unsavedRecording != nil || notice != nil
     }
 
     // Recorder messages and the notice read as one group below the inputs.
@@ -716,6 +717,13 @@ struct ContentView: View {
             Text(warning)
                 .font(.caption)
                 .foregroundStyle(.orange)
+        }
+
+        if let interruption = recorder.interruption {
+            Text(interruption)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .textSelection(.enabled)
         }
 
         if let error = recorder.error {

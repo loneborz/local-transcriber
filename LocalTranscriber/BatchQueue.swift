@@ -15,7 +15,10 @@ final class TranscriptionJob: Identifiable {
         case downloading
         case transcribing(TranscriptionPhase?)
         case complete(Transcript, processingDuration: Duration)
-        case failed(String)
+        // The stage that failed (acquire, prepare, transcribe) and the reason.
+        case failed(JobStage, String)
+        // Stopped by the user (LTR-81): nothing was saved; Retry starts again.
+        case cancelled
     }
 
     let id = UUID()
@@ -28,6 +31,8 @@ final class TranscriptionJob: Identifiable {
     // Set once a YouTube source has been resolved and downloaded.
     var metadata: SourceMetadata?
     var state: State = .waiting
+    // Cancel was chosen and the engine is stopping (shown as "Cancelling…").
+    var cancelRequested = false
     var savedTranscriptURL: URL?
     // Set when transcription succeeded but the automatic save did not.
     var saveError: String?
@@ -85,13 +90,19 @@ final class TranscriptionJob: Identifiable {
         return false
     }
 
-    // Failed or finished: it stays only while something is left to do.
-    var isSettled: Bool {
+    // The state as the job rules see it (JobStatus, tested).
+    var status: JobStatus {
         switch state {
-        case .failed, .complete: true
-        default: false
+        case .waiting: .waiting
+        case .downloading, .transcribing: .running
+        case .complete: .complete
+        case .failed: .failed
+        case .cancelled: .cancelled
         }
     }
+
+    // Failed, cancelled or finished: it stays only while something is left to do.
+    var isSettled: Bool { status.isSettled }
 
     // The one place that decides how this job's transcript is presented:
     // automatic save, manual Save and Copy all use it.
@@ -101,9 +112,7 @@ final class TranscriptionJob: Identifiable {
         return TranscriptMarkdownRenderer.frontmatter(for: transcript, video: metadata, recorded: recording?.startedAt) + body
     }
 
-    var canRetry: Bool {
-        if case .failed = state { true } else { false }
-    }
+    var canRetry: Bool { status.canRetry }
 }
 
 // The app's transcription work. Inputs wait in `pending`, in order, until the user
@@ -140,7 +149,13 @@ final class BatchQueue {
             self?.jobs.contains { $0.engine == .whisper && !$0.isSettled } ?? false
         }
     }
-    private var isRunning = false
+    private var isRunning = false {
+        // The Mac does not idle-sleep while the queue works (LTR-81).
+        didSet { isRunning ? keepAwake.hold() : keepAwake.release() }
+    }
+    @ObservationIgnored private let keepAwake = KeepAwake(reason: "Transcribing")
+    // The job being processed and its task, so Cancel can stop it.
+    @ObservationIgnored private var current: (id: UUID, task: Task<Void, Never>)?
     private static let log = Logger(subsystem: "nl.wavesweb.LocalTranscriber", category: "progress")
 
     var isProcessing: Bool { isRunning }
@@ -190,13 +205,19 @@ final class BatchQueue {
     // Removes a job that has not started, failed, or whose transcript was not saved
     // (the caller asks first: the unsaved transcript is lost). A running job cannot be dismissed.
     func dismiss(_ job: TranscriptionJob) {
-        switch job.state {
-        case .waiting, .failed, .complete: jobs.removeAll { $0.id == job.id }
-        default: break
-        }
+        guard job.status.canDismiss else { return }
+        jobs.removeAll { $0.id == job.id }
     }
 
-    // Returns one Failed job to Waiting. Complete jobs are never touched, so
+    // Stops the running job (LTR-81). The engine is cancelled, nothing is saved, no
+    // partial transcript is kept, and the job becomes Cancelled; the next job starts.
+    func cancel(_ job: TranscriptionJob) {
+        guard job.status.canCancel, let current, current.id == job.id else { return }
+        job.cancelRequested = true
+        current.task.cancel()
+    }
+
+    // Returns one Failed or Cancelled job to Waiting. Complete jobs are never touched, so
     // a retry cannot repeat finished work. The caller starts the queue.
     func retry(_ job: TranscriptionJob) {
         guard job.canRetry else { return }
@@ -207,6 +228,7 @@ final class BatchQueue {
         job.exportedWithFrontmatter = false
         job.startedAt = nil
         job.progress = nil
+        job.cancelRequested = false
         job.state = .waiting
         startRunner()
     }
@@ -220,7 +242,10 @@ final class BatchQueue {
     // `isRunning` is cleared with no suspension point after the last check.
     private func run() async {
         while let job = jobs.first(where: \.isWaiting) {
-            await process(job)
+            let task = Task { await process(job) }
+            current = (job.id, task)
+            await task.value
+            current = nil
         }
         isRunning = false
     }
@@ -238,7 +263,7 @@ final class BatchQueue {
             do {
                 acquired = try await YouTubeAcquirer.acquire(videoID: videoID, url: url)
             } catch {
-                job.state = .failed(error.localizedDescription)
+                job.state = Task.isCancelled ? .cancelled : .failed(.acquire, error.localizedDescription)
                 return
             }
             defer { try? FileManager.default.removeItem(at: acquired.directory) }
@@ -258,6 +283,7 @@ final class BatchQueue {
             appleSpeech: TranscriptionService.transcribe, whisper: WhisperTranscriptionService.transcribe)
 
         do {
+            try Task.checkCancellation()
             let transcript = try await transcribe(
                 mediaURL,
                 locale,
@@ -272,6 +298,8 @@ final class BatchQueue {
                     Self.log.info("recognized \(position, format: .fixed(precision: 1)) of \(total, format: .fixed(precision: 1)) s")
                 }
             )
+            // Cancelled while the transcript was arriving: discard it, save nothing.
+            try Task.checkCancellation()
             job.state = .complete(transcript, processingDuration: startedAt.duration(to: clock.now))
             save(transcript, for: job, mediaURL: mediaURL)
             if job.savedTranscriptURL != nil { lastSaved = job }
@@ -282,7 +310,14 @@ final class BatchQueue {
             }
             NotificationCenter.default.post(name: .libraryDidChange, object: nil)
         } catch {
-            job.state = .failed(error.localizedDescription)
+            switch RunEnd.of(taskCancelled: Task.isCancelled, threw: true) {
+            case .cancelled:
+                job.state = .cancelled
+            default:
+                var phase: TranscriptionPhase?
+                if case .transcribing(let current) = job.state { phase = current }
+                job.state = .failed(TranscriptionPhase.failureStage(phase), error.localizedDescription)
+            }
         }
     }
 
