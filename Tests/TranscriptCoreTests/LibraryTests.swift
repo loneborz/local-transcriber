@@ -17,29 +17,27 @@ class TreeTestCase: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    // Markdown exactly as the app renders it.
+    // Markdown exactly as the app renders it, or a legacy package's (`source`).
     func markdown(
         name: String = "Talk.m4a",
         seconds: [(Double, String)] = [(0, "Hello there."), (65, "Second minute.")],
         duration: Double? = 90,
         locale: String = "en-US",
         transcriber: TranscriptTranscriber = .speechTranscriber,
-        source: SourceMetadata? = nil
+        source: LegacyVideo? = nil
     ) -> String {
-        TranscriptMarkdownRenderer.render(
-            Transcript(
-                sourceURL: URL(fileURLWithPath: "/x/\(name)"), localeIdentifier: locale,
-                transcriber: transcriber, duration: duration,
-                segments: seconds.map { TranscriptSegment(startTime: $0.0, endTime: $0.0 + 1, text: $0.1) }),
-            source: source)
+        let transcript = Transcript(
+            sourceURL: URL(fileURLWithPath: "/x/\(name)"), localeIdentifier: locale,
+            transcriber: transcriber, duration: duration,
+            segments: seconds.map { TranscriptSegment(startTime: $0.0, endTime: $0.0 + 1, text: $0.1) })
+        guard let source else { return TranscriptMarkdownRenderer.render(transcript) }
+        return LegacyPackage.markdown(transcript, video: source)
     }
 
     func video(id: String = "abc123", title: String = "A video", channel: String? = "Chan",
-               published: String? = "2026-01-02", duration: Double? = 90) -> SourceMetadata {
-        SourceMetadata(
-            sourceType: "youtube", url: URL(string: "https://www.youtube.com/watch?v=\(id)")!, videoID: id,
-            title: title, channel: channel, uploadDate: published, duration: duration,
-            acquiredAt: Date(timeIntervalSinceReferenceDate: 0), audioFilename: "audio.m4a")
+               published: String? = "2026-01-02") -> LegacyVideo {
+        LegacyVideo(
+            url: URL(string: "https://www.youtube.com/watch?v=\(id)")!, title: title, channel: channel, uploadDate: published)
     }
 
     @discardableResult

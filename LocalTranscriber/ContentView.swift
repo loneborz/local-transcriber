@@ -4,7 +4,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension FocusedValues {
-    @Entry var pasteLinks: WindowAction?
+    @Entry var pasteMedia: WindowAction?
     // Add Bookmark (⌘B) for this window's recording, present only while Mark is available (LTR-36).
     @Entry var addBookmark: WindowAction?
     @Entry var refreshTranscripts: WindowAction?
@@ -118,7 +118,7 @@ struct ContentView: View {
         } isTargeted: { targeted in
             isTargeted = targeted
         }
-        .focusedSceneValue(\.pasteLinks, WindowAction(window: windowID, perform: pasteFromClipboard))
+        .focusedSceneValue(\.pasteMedia, WindowAction(window: windowID, perform: pasteFromClipboard))
         .focusedSceneValue(\.addBookmark, bookmarkCommand)
         .focusedSceneValue(\.refreshTranscripts, WindowAction(window: windowID) { refreshLibrary() })
         .focusedSceneValue(\.libraryCommands, LibraryCommands(
@@ -472,7 +472,7 @@ struct ContentView: View {
                 Text("or click to choose files")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("⌘V pastes media or a YouTube link")
+                Text("⌘V pastes a media file")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -496,7 +496,7 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .disabled(!recorder.isIdle)
         .accessibilityLabel("Choose files")
-        .accessibilityHint("Or drop media, or press Command V to paste media or a YouTube link")
+        .accessibilityHint("Or drop media, or press Command V to paste a media file")
     }
 
     // Which input waits, and one menu whose choice starts it: no language is
@@ -863,7 +863,7 @@ struct ContentView: View {
     }
 
     // The one way inputs reach the queue (drop, ⌘V, the file panel, a saved
-    // recording). Supported files and YouTube links wait, in order, for their
+    // recording). Supported local files wait, in order, for their
     // language on New Transcription; nothing starts here. Anything unsupported is
     // reported with the reason and not added.
     @discardableResult
@@ -871,21 +871,16 @@ struct ContentView: View {
         notice = nil
         var sources: [JobSource] = []
         for url in urls {
-            if url.isFileURL {
-                guard supportedExtensions.contains(url.pathExtension.lowercased()) else {
-                    notice = "Not supported. Drop an MP4, MOV, M4A, MP3 or WAV file, or a YouTube link."
-                    continue
-                }
-                sources.append(.file(url))
-            } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                guard let video = YouTubeURL.parse(url) else {
-                    prompt = .failure(title: "Only YouTube links are supported", reason: url.absoluteString)
-                    continue
-                }
-                sources.append(.youtube(videoID: video.videoID, url: video.canonical))
-            } else {
-                notice = "Not supported. Drop an MP4, MOV, M4A, MP3 or WAV file, or a YouTube link."
+            // Web links are not taken (doc-3 Addendum 14): local media only.
+            guard url.isFileURL else {
+                notice = "Links aren’t supported. Drop an MP4, MOV, M4A, MP3 or WAV file."
+                continue
             }
+            guard supportedExtensions.contains(url.pathExtension.lowercased()) else {
+                notice = "Not supported. Drop an MP4, MOV, M4A, MP3 or WAV file."
+                continue
+            }
+            sources.append(.file(url))
         }
         // The notice and the language choice live on the input surface.
         showNewTranscription()
@@ -921,7 +916,7 @@ struct ContentView: View {
                 .filter { ["http", "https"].contains($0.scheme?.lowercased()) }
         }
         guard !urls.isEmpty else {
-            notice = "Nothing to paste. Copy a YouTube link or a media file first."
+            notice = "Nothing to paste. Copy a media file first."
             showNewTranscription()
             return
         }

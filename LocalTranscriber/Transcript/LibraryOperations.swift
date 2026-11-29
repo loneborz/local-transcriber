@@ -31,8 +31,7 @@ nonisolated enum LibraryOperations {
     }
 
     // Writes a finished transcript as an entry: `<Name>/<Name>.md` (the sidecar is
-    // written beside it by the caller) plus `entry.json`, and for a source package
-    // the video's `audio.m4a` and `source.json`. Into a new folder, or into the
+    // written beside it by the caller) plus `entry.json`. Into a new folder, or into the
     // folder of a recording (`existingFolder`), which already holds its audio.
     // If a step before the Markdown fails, a folder created here is removed again,
     // so no half-written entry is left behind. A failed `entry.json` is only a
@@ -43,21 +42,11 @@ nonisolated enum LibraryOperations {
         existingFolder: URL? = nil,
         markdown: String,
         createdAt: Date,
-        audio: URL? = nil,
-        manifest: Data? = nil,
         writeMetadata: (EntryMetadata, URL) throws -> Void = EntryMetadata.create
     ) throws -> WrittenEntry {
         let folder = try existingFolder ?? createFolder(named: baseName, in: parent)
         let markdownURL = folder.appendingPathComponent(folder.lastPathComponent + ".md")
         do {
-            if let audio {
-                try FileManager.default.copyItem(
-                    at: audio, to: folder.appendingPathComponent(AudioResolution.packageAudioName))
-            }
-            if let manifest {
-                try manifest.write(
-                    to: folder.appendingPathComponent(SourcePackageFile.manifestName), options: .withoutOverwriting)
-            }
             // Foundation traps if .withoutOverwriting is combined with .atomic.
             try Data(markdown.utf8).write(to: markdownURL, options: .withoutOverwriting)
         } catch {
@@ -151,7 +140,8 @@ nonisolated enum LibraryOperations {
     }
 
     // An entry folder holding only the files the app writes into one: its Markdown
-    // and sidecar, entry.json, source.json and audio. Foreign files inside are
+    // and sidecar, entry.json, bookmarks.json and audio, or a legacy YouTube
+    // package's source.json (written up to v0.9, doc-3 Addendum 14). Foreign files inside are
     // reported as "Entry/name" in `unmanaged` (and the entry still counts, so the
     // folder is not trashed).
     private static func isManagedEntry(_ folder: URL, unmanaged: inout [String]) throws -> Bool {
@@ -374,7 +364,8 @@ nonisolated enum LibraryOperations {
     }
 }
 
-// SourcePackageManifest.manifestFilename; that type is app-only.
+// The manifest of a legacy YouTube source package (v0.6-v0.9). No longer
+// written; still an app-owned file in an entry folder (doc-3 Addendum 14).
 nonisolated enum SourcePackageFile {
     static let manifestName = "source.json"
 }

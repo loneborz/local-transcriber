@@ -18,9 +18,9 @@ ZIP="$OUT/LocalTranscriber.zip"
 
 rm -rf "$OUT"
 # archive, not build: a plain build adds get-task-allow, which notarization rejects.
-# Hardened runtime is on in the Release configuration. The "Embed YouTube helper"
-# phase signs the helper with the same identity, --options runtime and --timestamp.
-# Apple Silicon only: the bundled helper is arm64.
+# Hardened runtime is on in the Release configuration. Still Apple Silicon only;
+# the bundled arm64 helper that required it is gone (doc-3 Addendum 14), so a
+# universal build is now a product choice.
 xcodebuild -project LocalTranscriber.xcodeproj -scheme LocalTranscriber \
   -destination 'generic/platform=macOS' -configuration Release -derivedDataPath "$OUT" \
   -archivePath "$OUT/LocalTranscriber.xcarchive" ARCHS=arm64 \

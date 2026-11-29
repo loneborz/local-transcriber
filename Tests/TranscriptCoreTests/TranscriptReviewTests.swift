@@ -2,12 +2,11 @@ import XCTest
 @testable import TranscriptCore
 
 final class TranscriptMarkdownTests: XCTestCase {
-    private func render(_ segments: [(Double, String)], source: SourceMetadata? = nil) -> String {
+    private func render(_ segments: [(Double, String)]) -> String {
         TranscriptMarkdownRenderer.render(
             Transcript(sourceURL: URL(fileURLWithPath: "/x/Talk.m4a"), localeIdentifier: "en-US",
                        transcriber: .speechTranscriber, duration: 120,
-                       segments: segments.map { TranscriptSegment(startTime: $0.0, endTime: $0.0 + 1, text: $0.1) }),
-            source: source)
+                       segments: segments.map { TranscriptSegment(startTime: $0.0, endTime: $0.0 + 1, text: $0.1) }))
     }
 
     func testParsesWhatTheRendererWrites() throws {

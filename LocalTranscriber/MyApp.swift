@@ -7,23 +7,13 @@ import SwiftUI
         _destination = State(initialValue: destination)
         _queue = State(initialValue: BatchQueue(destination: destination))
 
-        // Nothing is running yet, so anything in the acquisition directory is
-        // left over from a crashed or killed run. Children are also terminated
-        // on a normal quit.
         AppAppearance.apply()
         QuitGuard.destination = destination
-        YouTubeAcquirer.sweepStaleDirectories()
-        // Likewise for video audio exports; a staged recording is recovered instead
+        // Nothing is running yet, so a video audio export is left over from a
+        // crashed or killed run; a staged recording is recovered instead
         // (RecordingRecovery, run once launching has finished, LTR-81).
         TranscriptionService.sweepStaleExports()
         RecordingRecovery.collectLeftovers()
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            HelperProcess.terminateAll()
-        }
     }
 
     // One output folder for all windows and Settings (see OutputDestination).
@@ -37,7 +27,7 @@ import SwiftUI
     // Cmd+Q and Quit in the Dock go through the delegate's applicationShouldTerminate.
     @NSApplicationDelegateAdaptor(QuitGuard.self) private var quitGuard
 
-    @FocusedValue(\.pasteLinks) private var pasteLinks
+    @FocusedValue(\.pasteMedia) private var pasteMedia
     @FocusedValue(\.addBookmark) private var addBookmark
     @FocusedValue(\.refreshTranscripts) private var refreshTranscripts
     @FocusedValue(\.libraryCommands) private var library
@@ -50,7 +40,7 @@ import SwiftUI
         .windowToolbarStyle(.unifiedCompact)
         .commands {
             // The standard Paste would be disabled almost everywhere and swallow
-            // ⌘V. This Paste adds a copied YouTube link or media file, except in a
+            // ⌘V. This Paste adds a copied media file, except in a
             // text field being edited (Review's search, a rename), which gets the
             // ordinary text Paste, Cut and Select All. Copy works for selectable text.
             // A numbered bookmark at this instant of the window's recording (LTR-36).
@@ -75,11 +65,11 @@ import SwiftUI
                     if Self.isEditingText {
                         NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
                     } else {
-                        pasteLinks?()
+                        pasteMedia?()
                     }
                 }
                 .keyboardShortcut("v")
-                .disabled(pasteLinks == nil)
+                .disabled(pasteMedia == nil)
 
                 Button("Select All") {
                     NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)

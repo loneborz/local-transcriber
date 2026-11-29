@@ -34,14 +34,12 @@ nonisolated enum RunEnd: Sendable, Equatable {
 
 // The step a failure belongs to, named in the job's error (LTR-81 AC #7).
 nonisolated enum JobStage: String, Sendable, Equatable {
-    case acquire
     case prepare
     case transcribe
     case save
 
     var failureTitle: String {
         switch self {
-        case .acquire: "Couldn’t get the media"
         case .prepare: "Couldn’t prepare the audio"
         case .transcribe: "Couldn’t transcribe"
         case .save: "Couldn’t save"

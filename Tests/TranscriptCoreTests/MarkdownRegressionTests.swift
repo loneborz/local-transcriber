@@ -2,15 +2,15 @@ import XCTest
 @testable import TranscriptCore
 
 // The goldens in Fixtures/golden were produced by the renderer at HEAD 094d0dd
-// (before the timing sidecar work) from Fixtures/render-fixtures.json.
+// (before the timing sidecar work) from Fixtures/render-fixtures.json. The two
+// package goldens are legacy YouTube source packages (no longer written, still
+// read, doc-3 Addendum 14); they pin the reader tests' fixture Markdown.
 final class MarkdownRegressionTests: XCTestCase {
     private struct Case: Decodable {
         struct Segment: Decodable { let start, end: Double; let text: String }
         struct Source: Decodable {
-            let sourceType, url, videoID, title: String
+            let url, title: String
             let channel, uploadDate: String?
-            let duration: Double?
-            let audioFilename: String
         }
         let name, sourcePath, locale, transcriber: String
         let duration: Double?
@@ -27,14 +27,10 @@ final class MarkdownRegressionTests: XCTestCase {
             )
         }
 
-        var metadata: SourceMetadata? {
-            source.map {
-                SourceMetadata(
-                    sourceType: $0.sourceType, url: URL(string: $0.url)!, videoID: $0.videoID,
-                    title: $0.title, channel: $0.channel, uploadDate: $0.uploadDate, duration: $0.duration,
-                    acquiredAt: Date(timeIntervalSince1970: 0), audioFilename: $0.audioFilename
-                )
-            }
+        func markdown(_ transcript: Transcript) -> String {
+            guard let source else { return TranscriptMarkdownRenderer.render(transcript) }
+            return LegacyPackage.markdown(transcript, video: LegacyVideo(
+                url: URL(string: source.url)!, title: source.title, channel: source.channel, uploadDate: source.uploadDate))
         }
     }
 
@@ -49,7 +45,7 @@ final class MarkdownRegressionTests: XCTestCase {
         for fixture in cases {
             let golden = try Data(contentsOf: Bundle.module.url(
                 forResource: "Fixtures/golden/\(fixture.name)", withExtension: "md")!)
-            let rendered = Data(TranscriptMarkdownRenderer.render(fixture.transcript, source: fixture.metadata).utf8)
+            let rendered = Data(fixture.markdown(fixture.transcript).utf8)
             XCTAssertEqual(rendered, golden, "\(fixture.name) differs from the HEAD 094d0dd golden")
         }
     }
@@ -57,14 +53,14 @@ final class MarkdownRegressionTests: XCTestCase {
     func testRecognitionDataNeverChangesTheMarkdown() throws {
         for fixture in try fixtures() {
             var transcript = fixture.transcript
-            let before = TranscriptMarkdownRenderer.render(transcript, source: fixture.metadata)
+            let before = fixture.markdown(transcript)
             transcript.recognition = TimedRecognition(results: [
                 RecognitionResult(start: 0, end: 1, units: [
                     RecognitionUnit(text: "Other", kind: .word, start: 0, end: 1),
                     RecognitionUnit(text: "text", kind: .word, start: .nan, end: nil),
                 ])
             ])
-            XCTAssertEqual(TranscriptMarkdownRenderer.render(transcript, source: fixture.metadata), before, fixture.name)
+            XCTAssertEqual(fixture.markdown(transcript), before, fixture.name)
         }
     }
 }

@@ -117,7 +117,7 @@ nonisolated struct UntranscribedRecording: Equatable, Sendable {
 nonisolated enum LibraryScanner {
     // The header of a transcript is a few hundred bytes; the file name caps the title.
     static let headerBytes = 16 * 1024
-    // SourcePackageManifest.transcriptFilename; that file is app-only.
+    // The Markdown of a legacy YouTube source package (v0.6-v0.9, read only).
     static let packageTranscriptName = "transcript.md"
 
     // Every transcript, newest first.

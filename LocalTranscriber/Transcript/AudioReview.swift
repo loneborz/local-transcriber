@@ -4,7 +4,7 @@ import Foundation
 // Pure logic only; AVFoundation and the file system stay in the app target.
 
 nonisolated enum AudioResolution {
-    // Source packages always hold the audio as `audio.m4a` (SourcePackageManifest.audioFilename).
+    // Legacy YouTube source packages (v0.6-v0.9, read only) hold the audio as `audio.m4a`.
     static let packageAudioName = "audio.m4a"
     // The media types the app accepts as input; a recording is an m4a.
     static let supportedExtensions: Set<String> = ["m4a", "mp3", "wav", "mp4", "mov"]
@@ -18,7 +18,7 @@ nonisolated enum AudioResolution {
     // - Flat transcript: the file named by the Markdown's Source line, in the same
     //   folder. The name comes from the Source line, never from the Markdown's own
     //   name ("Meeting 2.md" belongs to "Meeting.m4a").
-    // Nil when the transcript does not name a local file (a YouTube link, a path,
+    // Nil when the transcript does not name a local file (a legacy YouTube link, a path,
     // an unsupported or hidden name): there is nothing to look for.
     static func candidateURL(for item: LibraryTranscript) -> URL? {
         switch item.kind {

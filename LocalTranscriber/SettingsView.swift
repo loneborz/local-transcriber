@@ -88,7 +88,6 @@ private struct ModelsSettings: View {
 
 private struct OutputSettings: View {
     let destination: OutputDestination
-    @AppStorage(BatchQueue.sourcePackageModeKey) private var savesSourcePackages = false
     @AppStorage(BatchQueue.frontmatterKey) private var addsFrontmatter = false
     @FocusState private var isRevealFocused: Bool
 
@@ -102,17 +101,6 @@ private struct OutputSettings: View {
             }
 
             SettingsCard {
-                let youTube = "Save YouTube Links as Source Packages"
-                SettingRow(symbol: "link", title: youTube, labelsControl: true) {
-                    Toggle(youTube, isOn: $savesSourcePackages)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .controlSize(.small)
-                }
-                .disabled(!destination.canChangeSourcePackage)
-
-                rowDivider
-
                 // Read when a transcript is saved, so it never needs a lock.
                 let frontmatter = "Add YAML Frontmatter to New Transcripts"
                 SettingRow(symbol: "doc.text", title: frontmatter, labelsControl: true) {

@@ -57,10 +57,8 @@ final class OutputDestination {
     // Recordings that closing a window or quitting would lose (RecordingCloseGuard).
     var protectedRecorders: [Recorder] { recorders.compactMap(\.value).filter { $0.protection != nil } }
 
-    // The folder receives job saves and the recording at Stop; the source-package
-    // mode is read at each YouTube save.
+    // The folder receives job saves and the recording at Stop.
     var canChangeFolder: Bool { !isTranscribing && !isRecording }
-    var canChangeSourcePackage: Bool { !isTranscribing }
 
     isolated deinit {
         accessedFolder?.stopAccessingSecurityScopedResource()
@@ -167,9 +165,7 @@ final class OutputDestination {
         baseName: String,
         existingFolder: URL?,
         markdown: String,
-        createdAt: Date,
-        audio: URL?,
-        manifest: Data?
+        createdAt: Date
     ) throws -> LibraryOperations.WrittenEntry {
         guard case .ready(let folder) = status else { throw OutputError.notConfigured }
 
@@ -179,7 +175,7 @@ final class OutputDestination {
         do {
             return try LibraryOperations.writeEntry(
                 baseName: baseName, in: folder, existingFolder: existingFolder, markdown: markdown,
-                createdAt: createdAt, audio: audio, manifest: manifest)
+                createdAt: createdAt)
         } catch {
             refresh()
             throw error

@@ -45,19 +45,6 @@ final class FrontmatterTests: TreeTestCase {
             """)
     }
 
-    func testAVideoNamesItsLinkAndPublicationDateButNeverItsTitle() throws {
-        let block = TranscriptMarkdownRenderer.frontmatter(for: transcript(), video: video(title: "Never: \"here\""))
-        XCTAssertEqual(try value("source", in: block), "https://www.youtube.com/watch?v=abc123")
-        XCTAssertTrue(block.contains("\npublished: 2026-01-02\n"))
-        XCTAssertFalse(block.contains("title"))
-        XCTAssertFalse(block.contains("Never"))
-        XCTAssertFalse(block.contains("recorded"))
-
-        let unknown = TranscriptMarkdownRenderer.frontmatter(for: transcript(duration: nil), video: video(published: nil))
-        XCTAssertFalse(unknown.contains("published"))
-        XCTAssertFalse(unknown.contains("duration"))
-    }
-
     func testAnUnrepresentableDurationIsOmitted() {
         for duration in [Double.nan, .infinity, -1, 1e300] {
             XCTAssertFalse(TranscriptMarkdownRenderer.frontmatter(for: transcript(duration: duration)).contains("duration"))
@@ -78,6 +65,22 @@ final class FrontmatterTests: TreeTestCase {
         XCTAssertTrue(text.hasSuffix(body))
         XCTAssertEqual(TranscriptMarkdown.withoutFrontmatter(text), body)
         XCTAssertEqual(TranscriptMarkdown.parse(text), TranscriptMarkdown.parse(body))
+    }
+
+    // A v0.9 YouTube transcript saved with the frontmatter setting on (no longer
+    // written, still read, doc-3 Addendum 14): the block as v0.9 wrote it, then the
+    // legacy package Markdown. It parses as the video and Copy drops the block.
+    func testALegacyYouTubeTranscriptWithABlockIsStillReadAndCopied() throws {
+        let body = markdown(source: video())
+        let block = "---\nsource: \"https://www.youtube.com/watch?v=abc123\"\nlanguage: \"en-US\"\n"
+            + "transcriber: \"SpeechTranscriber\"\nduration: 90\npublished: 2026-01-02\n---\n\n"
+        let text = block + body
+        XCTAssertEqual(TranscriptMarkdown.withoutFrontmatter(text), body)
+        let parsed = try XCTUnwrap(TranscriptMarkdown.parse(text))
+        XCTAssertEqual(parsed.header.title, "A video")
+        XCTAssertEqual(parsed.header.source, "https://www.youtube.com/watch?v=abc123")
+        XCTAssertEqual(parsed.header.published, "2026-01-02")
+        XCTAssertEqual(parsed, TranscriptMarkdown.parse(body))
     }
 
     func testCopyLeavesTextWithoutALeadingBlockUntouched() throws {
