@@ -77,17 +77,29 @@ nonisolated enum StagedRecording {
 
 // Keeps the Mac from idle-sleeping while recording or transcribing (LTR-81).
 // One assertion per holder; holding twice keeps one, releasing twice is harmless.
+// App-audio capture also keeps the display awake: ScreenCaptureKit stops capturing
+// when an idle display sleep leads to the screen locking (LTR-78 runtime finding).
 nonisolated final class KeepAwake {
     private let reason: String
+    private let options: ProcessInfo.ActivityOptions
     private var activity: NSObjectProtocol?
 
-    init(reason: String) { self.reason = reason }
+    init(reason: String, keepsDisplayAwake: Bool = false) {
+        self.reason = reason
+        options = Self.options(keepsDisplayAwake: keepsDisplayAwake)
+    }
+
+    static func options(keepsDisplayAwake: Bool) -> ProcessInfo.ActivityOptions {
+        keepsDisplayAwake
+            ? [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled]
+            : [.userInitiated, .idleSystemSleepDisabled]
+    }
 
     var isHeld: Bool { activity != nil }
 
     func hold() {
         guard activity == nil else { return }
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: reason)
+        activity = ProcessInfo.processInfo.beginActivity(options: options, reason: reason)
     }
 
     func release() {

@@ -69,9 +69,19 @@ final class Recorder {
 
     private(set) var state: State = .idle {
         // The Mac does not idle-sleep while a recording starts, runs or is saved (LTR-81).
-        didSet { if case .idle = state { keepAwake.release() } else { keepAwake.hold() } }
+        didSet {
+            if case .idle = state {
+                keepAwake.release()
+                displayAwake.release()
+            } else {
+                keepAwake.hold()
+            }
+        }
     }
     @ObservationIgnored private let keepAwake = KeepAwake(reason: "Recording")
+    // App audio (ScreenCaptureKit) also keeps the display awake: an idle screen lock
+    // ends the capture. Microphone only lets the display sleep.
+    @ObservationIgnored private let displayAwake = KeepAwake(reason: "Recording app audio", keepsDisplayAwake: true)
     // Why the last recording ended early; what was captured was still saved (LTR-81).
     private(set) var interruption: String?
     private(set) var apps: [RunningApp] = []
@@ -182,6 +192,7 @@ final class Recorder {
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
         state = .starting
+        if app != nil { displayAwake.hold() }
 
         let staging = FileManager.default.temporaryDirectory
             .appendingPathComponent("LocalTranscriber-recording", isDirectory: true)
