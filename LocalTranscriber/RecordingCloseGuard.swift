@@ -82,11 +82,23 @@ private enum CloseGuardAlert {
     // Nothing here can be saved: the capture failed before it could be finalized.
     // Keeping the window is the default and the Escape answer.
     static func failed(_ staging: URL, quitting: Bool) -> NSAlert {
-        let path = (staging.path as NSString).abbreviatingWithTildeInPath
+        // The full path: in the sandbox "~" is the app's container, not the user's home.
+        let path = staging.path
         let alert = make(
             "The recording failed",
-            "Part of it may remain in \(path), but Local Transcriber can’t save it from here. \(quitting ? "Quitting" : "Closing the window") now leaves it there.",
+            "Part of it may remain in \(path), but Local Transcriber can’t save it from here. \(quitting ? "Quitting" : "Closing the window") now leaves it there; the next time Local Transcriber opens, it recovers any playable audio from it.",
             ["Keep Window Open", "Show in Finder", quitting ? "Quit Anyway" : "Close Anyway"])
+        alert.buttons[0].keyEquivalent = "\r"
+        escapeKeeps(alert, .alertFirstButtonReturn)
+        return alert
+    }
+
+    // Quitting while the queue works (LTR-81). Keeping is the default and the Escape answer.
+    static func transcribing() -> NSAlert {
+        let alert = make(
+            "Transcription in progress",
+            "Quitting now stops it, and nothing is saved. A recording stays in your library and asks for its language the next time Local Transcriber opens; an imported file or link has to be added again.",
+            ["Keep Transcribing", "Quit"])
         alert.buttons[0].keyEquivalent = "\r"
         escapeKeeps(alert, .alertFirstButtonReturn)
         return alert
@@ -237,9 +249,16 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
     // Set by MyApp: the output folder and the recorders of every window.
     static var destination: OutputDestination?
 
+    // Recordings left in staging by an earlier run are recovered once the app can
+    // show what it found (LTR-81).
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let destination = Self.destination else { return }
+        Task { await RecordingRecovery.run(destination: destination) }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let recorder = Self.destination?.protectedRecorders.first, let protection = recorder.protection else {
-            return .terminateNow
+            return Self.confirmQuitWhileTranscribing() ? .terminateNow : .terminateCancel
         }
         switch protection {
         case .starting, .finishing:
@@ -278,6 +297,13 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.activateFileViewerSelecting([audio])
         }
         // Another window may hold a recording too: ask again before quitting.
-        NSApp.reply(toApplicationShouldTerminate: Self.destination?.protectedRecorders.isEmpty ?? true)
+        let recordingsDone = Self.destination?.protectedRecorders.isEmpty ?? true
+        NSApp.reply(toApplicationShouldTerminate: recordingsDone && Self.confirmQuitWhileTranscribing())
+    }
+
+    // A running transcription is lost on quit: ask first (LTR-81).
+    private static func confirmQuitWhileTranscribing() -> Bool {
+        guard destination?.isTranscribing == true else { return true }
+        return CloseGuardAlert.transcribing().runModal() == .alertSecondButtonReturn
     }
 }

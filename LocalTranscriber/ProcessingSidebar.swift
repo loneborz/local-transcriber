@@ -9,6 +9,8 @@ struct ProcessingActions {
     var copy: (TranscriptionJob) -> Bool
     var retry: (TranscriptionJob) -> Void
     var dismiss: (TranscriptionJob) -> Void
+    // Stops the running job (LTR-81).
+    var cancel: (TranscriptionJob) -> Void
 }
 
 // The sidebar's Processing section: the job the app is working on, the jobs that
@@ -60,7 +62,10 @@ struct ProcessingSection: View {
         if waiting > 0 { parts.append("\(waiting) waiting") }
         let settled = jobs.filter(\.isSettled)
         if !settled.isEmpty {
-            parts.append(settled.allSatisfy { $0.savedTranscriptURL != nil } ? "Saved, with a warning" : "Needs attention")
+            parts.append(
+                settled.allSatisfy { $0.savedTranscriptURL != nil } ? "Saved, with a warning"
+                    : settled.allSatisfy { $0.status == .cancelled } ? "Cancelled"
+                    : "Needs attention")
         }
         return parts.joined(separator: " · ")
     }
@@ -147,13 +152,15 @@ private struct ProcessingRow: View {
 
     // The accurate stage, in the words of the processing steps.
     private var stage: String {
-        switch job.state {
+        if job.cancelRequested && job.status == .running { return "Cancelling…" }
+        return switch job.state {
         case .waiting: "Waiting"
         case .downloading: "Acquiring media…"
         case .transcribing(let phase): phase?.label ?? "Transcribing…"
         case .complete:
             job.savedTranscriptURL == nil ? "Not saved" : "Saved, with a warning"
-        case .failed(let message): "Failed · \(message)"
+        case .failed(let stage, let message): "\(stage.failureTitle) · \(message)"
+        case .cancelled: "Cancelled"
         }
     }
 
@@ -170,6 +177,8 @@ private struct ProcessingRow: View {
                 : Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        case .cancelled:
+            Image(systemName: "stop.circle").foregroundStyle(.secondary)
         }
     }
 
@@ -187,13 +196,22 @@ private struct ProcessingRow: View {
                     .foregroundStyle(.secondary)
             }
 
-            if case .failed(let message) = job.state {
+            if case .failed(let stage, let reason) = job.state {
+                let message = "\(stage.failureTitle): \(reason)"
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                     .help(message)
                     .lineLimit(8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if case .cancelled = job.state {
+                Text("Cancelled. Nothing was saved; Retry starts again from the beginning.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -276,6 +294,11 @@ private struct ProcessingRow: View {
                 Button("Save Transcript…") { actions.save(job) }
             }
         }
+        if job.status.canCancel {
+            Button("Cancel") { actions.cancel(job) }
+                .disabled(job.cancelRequested)
+                .help("Stop transcribing this file. Nothing is saved.")
+        }
         if job.canRetry {
             Button("Retry") { actions.retry(job) }
         }
@@ -290,12 +313,9 @@ private struct ProcessingRow: View {
         }
         // Removes a job that has not started, failed or was not saved (the window asks
         // before an unsaved transcript is dropped).
-        switch job.state {
-        case .waiting, .failed, .complete:
+        if job.status.canDismiss {
             Button("Dismiss") { actions.dismiss(job) }
                 .help("Remove this job from Processing")
-        default:
-            EmptyView()
         }
     }
 
