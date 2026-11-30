@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // What the folder sheet is for (LTR-94): a new folder (optionally moving a
@@ -58,6 +59,7 @@ struct FolderIconSheet: View {
     @State private var symbol: String
     @State private var emojiText: String
     @State private var tint: FolderTint
+    @FocusState private var emojiFocused: Bool
 
     private enum Kind: String, CaseIterable { case none = "None", symbol = "Symbol", emoji = "Emoji" }
 
@@ -123,10 +125,18 @@ struct FolderIconSheet: View {
                 symbolGrid
             case .emoji:
                 VStack(alignment: .leading, spacing: 4) {
-                    TextField("Emoji", text: $emojiText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 120)
-                    Text("Type or paste one emoji. Press Control-Command-Space for the emoji picker.")
+                    HStack(spacing: 8) {
+                        TextField("Emoji", text: $emojiText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 120)
+                            .focused($emojiFocused)
+                        Button(action: showEmojiPicker) {
+                            Image(systemName: "face.smiling")
+                        }
+                        .help("Show Emoji & Symbols (Control-Command-Space)")
+                        .accessibilityLabel("Show Emoji Picker")
+                    }
+                    Text("Choose one emoji in the Emoji & Symbols window, or type or paste it.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -149,6 +159,31 @@ struct FolderIconSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+        // Choosing Emoji opens the system picker (LTR-97); the sheet opening on an
+        // emoji icon does not, because onChange skips the initial value.
+        .onChange(of: kind) { _, new in
+            if new == .emoji { showEmojiPicker() }
+        }
+    }
+
+    // The Character Viewer types into the first responder, so the field takes focus
+    // first: on the next turn, when a field just shown by choosing Emoji exists.
+    private func showEmojiPicker() {
+        Task { @MainActor in
+            emojiFocused = true
+            // ponytail: a fixed wait for the focus to land; a focus callback if it ever misses.
+            try? await Task.sleep(for: .milliseconds(100))
+            // The call toggles the viewer, so an open one is left open.
+            if !Self.characterViewerIsOpen { NSApp.orderFrontCharacterPalette(nil) }
+        }
+    }
+
+    private static var characterViewerIsOpen: Bool {
+        let owners = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.CharacterPaletteIM").map(\.processIdentifier))
+        guard !owners.isEmpty,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        return windows.contains { ($0[kCGWindowOwnerPID as String] as? pid_t).map(owners.contains) ?? false }
     }
 
     private var symbolGrid: some View {
