@@ -23,7 +23,7 @@ let package = Package(
             exclude: [
                 "Assets.xcassets", "AudioReviewPlayer.swift", "BatchQueue.swift", "ContentView.swift", "Credits.rtf",
                 "LibraryStore.swift", "MyApp.swift", "OutputDestination.swift", "Recorder.swift", "RecordingCloseGuard.swift",
-                "RecordingRecovery.swift",
+                "ProcessingSidebar.swift", "RecordingRecovery.swift",
                 "SettingsView.swift", "Theme.swift", "TranscriptReviewView.swift",
                 "TranscriptionService.swift", "WhisperDeveloperMenu.swift", "WhisperTranscriptionService.swift",
                 "WorkspaceSidebar.swift", "FolderIconSheet.swift",
