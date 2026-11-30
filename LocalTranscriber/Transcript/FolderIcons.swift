@@ -35,6 +35,15 @@ nonisolated enum FolderIconChoices {
         "chart.bar.fill", "stethoscope", "camera.fill",
     ]
 
+    // The inline Emoji grid (LTR-97), same themes as the symbols; any other emoji
+    // goes through the sheet's Other field.
+    static let emojis = [
+        "📁", "🗂️", "📚", "📖", "📝", "🗒️", "💬", "🗣️", "🎙️", "🎧",
+        "🎵", "📞", "🎥", "👤", "👥", "💼", "🏢", "🎓", "🏫", "💡",
+        "⭐️", "❤️", "🚩", "🔖", "🏷️", "📅", "⏰", "🌍", "✈️", "🏠",
+        "🌿", "✨", "🔨", "📊", "🩺", "📷", "🧠", "🎯", "🔬", "☕️",
+    ]
+
     // The first character of `text` when it is an emoji, else nil. Plain letters,
     // digits and symbols that only have a text presentation are refused.
     static func emoji(from text: String) -> String? {

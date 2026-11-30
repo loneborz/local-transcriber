@@ -56,6 +56,15 @@ final class FolderIconTests: XCTestCase {
         XCTAssertEqual(FolderIconStore(data: nil), FolderIconStore())
     }
 
+    // LTR-97: every inline grid emoji is accepted as is, once.
+    func testEveryGridEmojiPassesTheOneEmojiRule() {
+        XCTAssertEqual(FolderIconChoices.emojis.count, 40)
+        XCTAssertEqual(Set(FolderIconChoices.emojis).count, FolderIconChoices.emojis.count)
+        for emoji in FolderIconChoices.emojis {
+            XCTAssertEqual(FolderIconChoices.emoji(from: emoji), emoji)
+        }
+    }
+
     func testOnlyAnEmojiIsAcceptedAndOnlyTheFirstOne() {
         XCTAssertEqual(FolderIconChoices.emoji(from: "📚"), "📚")
         XCTAssertEqual(FolderIconChoices.emoji(from: " 🎙️ extra"), "🎙️")
