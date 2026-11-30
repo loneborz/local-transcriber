@@ -4,16 +4,19 @@ import SwiftUI
 // What the sidebar has selected. New Transcription and an In progress job both
 // show the queue; a transcript shows the Review view. A pinned transcript is
 // listed twice (Pinned and its folder): the two rows are one transcript, and
-// `.pinned` only says which row carries the highlight.
+// `.pinned` only says which row carries the highlight. A folder row can be
+// selected too (LTR-93), but only in the sidebar: the detail pane keeps showing
+// what it showed (ContentView keeps that apart from the folder highlight).
 enum SidebarSelection: Hashable {
     case newTranscription
     case transcript(LibraryTranscript.ID)
     case pinned(LibraryTranscript.ID)
+    case folder(LibraryFolder.ID)
 
     var transcriptID: LibraryTranscript.ID? {
         switch self {
         case .transcript(let id), .pinned(let id): id
-        case .newTranscription: nil
+        case .newTranscription, .folder: nil
         }
     }
 
@@ -67,7 +70,12 @@ struct WorkspaceSidebar: View {
     let onRefresh: () -> Void
     let onRequest: (LibraryRequest) -> Void
 
-    @State private var collapsedFolders: Set<String> = []
+    // Folders the user closed or opened, by path, kept across launches (LTR-93). Any
+    // other folder is open when it holds transcripts and closed when it is empty.
+    @State private var collapsedFolders = Set(UserDefaults.standard.stringArray(forKey: Self.collapsedFoldersKey) ?? [])
+    @State private var expandedFolders = Set(UserDefaults.standard.stringArray(forKey: Self.expandedFoldersKey) ?? [])
+    static let collapsedFoldersKey = "sidebarCollapsedFolders"
+    static let expandedFoldersKey = "sidebarExpandedFolders"
     // Folder icons (LTR-94), stored in the app's preferences; any window's change shows here.
     @AppStorage(FolderIconStore.defaultsKey) private var iconData = Data()
     @State private var archiveExpanded = false
@@ -167,6 +175,12 @@ struct WorkspaceSidebar: View {
             }
         }
         // The Delete key asks to move the selected transcript to the Trash.
+        .onChange(of: collapsedFolders) { _, folders in
+            UserDefaults.standard.set(folders.sorted(), forKey: Self.collapsedFoldersKey)
+        }
+        .onChange(of: expandedFolders) { _, folders in
+            UserDefaults.standard.set(folders.sorted(), forKey: Self.expandedFoldersKey)
+        }
         .onDeleteCommand {
             if let id = selection?.transcriptID,
                let item = library.items.first(where: { $0.id == id }), item.isManaged {
@@ -200,18 +214,42 @@ struct WorkspaceSidebar: View {
         } else { base }
     }
 
+    // The whole row is one target (LTR-93): a click on the name or icon selects the
+    // folder and opens or closes it; the chevron does the same.
     private func folderRow(_ group: LibrarySections.Group) -> some View {
-        DisclosureGroup(isExpanded: Binding(
-            get: { !collapsedFolders.contains(group.folder.id) },
+        let id = group.folder.id
+        let isOpen = expandedFolders.contains(id) || !collapsedFolders.contains(id) && !group.entries.isEmpty
+        return DisclosureGroup(isExpanded: Binding(
+            get: { isOpen },
             set: { open in
-                if open { collapsedFolders.remove(group.folder.id) } else { collapsedFolders.insert(group.folder.id) }
+                setOpen(id, open)
+                selection = .folder(id)
             })
         ) {
+            if group.entries.isEmpty {
+                Text("No transcripts")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .selectionDisabled()
+            }
             ForEach(group.entries) { row($0, showsFolder: false, tag: .transcript($0.id)) }
         } label: {
             folderLabel(group.folder, icon: library.folder.flatMap {
                 FolderIconStore(data: iconData).icon(for: group.folder.url, in: $0)
             })
+                .tag(SidebarSelection.folder(id))
+                // Simultaneous, so the List still selects the row on the same click.
+                .simultaneousGesture(TapGesture().onEnded { setOpen(id, !isOpen) })
+        }
+    }
+
+    private func setOpen(_ id: LibraryFolder.ID, _ open: Bool) {
+        if open {
+            collapsedFolders.remove(id)
+            expandedFolders.insert(id)
+        } else {
+            expandedFolders.remove(id)
+            collapsedFolders.insert(id)
         }
     }
 

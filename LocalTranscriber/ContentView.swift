@@ -55,6 +55,9 @@ struct ContentView: View {
     @State private var folderSheet: FolderSheetRequest?
     @State private var library = LibraryStore()
     @State private var selection: SidebarSelection? = .newTranscription
+    // A folder row the user selected (LTR-93). Only the sidebar shows it: `selection`
+    // keeps what the detail pane shows, so browsing folders never closes a transcript.
+    @State private var selectedFolder: LibraryFolder.ID?
     // Bumped when the List deselects the selected row, so it draws the selection again.
     @State private var sidebarRefresh = 0
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -176,7 +179,11 @@ struct ContentView: View {
             openFinishedTranscript()
         }
         // A transcript is new until it is opened: opening it (and only that) clears the badge.
-        .onChange(of: selection) { _, new in markOpened(new) }
+        .onChange(of: selection) { _, new in
+            markOpened(new)
+            // The app opened something (an automatic open, a vanished item): it is highlighted.
+            selectedFolder = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshLibrary()
         }
@@ -296,6 +303,7 @@ struct ContentView: View {
 
     // A folder was renamed: an open transcript inside it follows to its new path.
     private func followFolder(_ old: LibraryFolder, to new: LibraryFolder) {
+        if selectedFolder == old.id { selectedFolder = new.id }
         let oldPath = old.url.libraryKey
         guard let current = selection, let id = current.transcriptID, id.hasPrefix(oldPath + "/") else { return }
         if player.itemID == id { player.stop() }
@@ -319,8 +327,22 @@ struct ContentView: View {
     // app (an automatic open, a vanished item) do not.
     private var sidebarSelection: Binding<SidebarSelection?> {
         Binding(
-            get: { _ = sidebarRefresh; return selection },
+            get: {
+                _ = sidebarRefresh
+                if let id = selectedFolder, library.folders.contains(where: { $0.id == id }) { return .folder(id) }
+                return selection
+            },
             set: { newValue in
+                if case .folder(let id)? = newValue {
+                    selectedFolder = id
+                    return
+                }
+                // A Command-click on the selected folder keeps it selected.
+                if newValue == nil, selectedFolder != nil {
+                    sidebarRefresh += 1
+                    return
+                }
+                selectedFolder = nil
                 // A Command-click on the selected row asks the List to deselect it: there is always a selection.
                 // The selection did not change, so the List is told to show it again.
                 guard let chosen = SidebarSelectionRule.next(current: selection, proposed: newValue) else { return }
@@ -346,6 +368,7 @@ struct ContentView: View {
     private var contextTitle: String {
         switch selection {
         case .newTranscription, nil: return "New Transcription"
+        case .folder: return "Library"
         case .pinned: return "Library / Pinned"
         case .transcript:
             guard let item = selectedTranscript else { return "Library" }
