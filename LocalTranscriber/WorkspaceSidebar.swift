@@ -62,7 +62,9 @@ struct WorkspaceSidebar: View {
     let queue: BatchQueue
     let jobs: [TranscriptionJob]
     let processing: ProcessingActions
-    // While this window records: the recording's status and Stop, wherever the user is.
+    // While this window records: a quiet dot on Transcribe, and, while another view is
+    // shown, a compact status with Stop (LTR-95; the full controls are in the composer).
+    let isRecording: Bool
     let recordingBanner: AnyView?
     let library: LibraryStore
     let destination: OutputDestination.Status
@@ -87,9 +89,20 @@ struct WorkspaceSidebar: View {
         List(selection: $selection) {
             // The New Transcription workspace, as a row: the List selects it while
             // that workspace is shown, and choosing it goes through the same rule.
-            Label("Transcribe", systemImage: "waveform")
-                .font(.callout)
-                .tag(SidebarSelection.newTranscription)
+            HStack(spacing: 6) {
+                Label("Transcribe", systemImage: "waveform")
+                Spacer(minLength: 0)
+                if isRecording {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 6))
+                        .foregroundStyle(.red)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.callout)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(isRecording ? "Recording" : "")
+            .tag(SidebarSelection.newTranscription)
 
             if let recordingBanner {
                 Section("Recording") {
