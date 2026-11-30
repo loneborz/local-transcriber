@@ -214,8 +214,10 @@ struct WorkspaceSidebar: View {
         } else { base }
     }
 
-    // The whole row is one target (LTR-93): a click on the name or icon selects the
-    // folder and opens or closes it; the chevron does the same.
+    // The whole row is one target (LTR-93): the chevron selects the folder and opens or
+    // closes it at once; a click on the icon or name selects an unselected folder and
+    // leaves it as it is, and opens or closes the selected one (so a double-click
+    // on an unselected folder toggles it too).
     private func folderRow(_ group: LibrarySections.Group) -> some View {
         let id = group.folder.id
         let isOpen = expandedFolders.contains(id) || !collapsedFolders.contains(id) && !group.entries.isEmpty
@@ -238,8 +240,12 @@ struct WorkspaceSidebar: View {
                 FolderIconStore(data: iconData).icon(for: group.folder.url, in: $0)
             })
                 .tag(SidebarSelection.folder(id))
-                // Simultaneous, so the List still selects the row on the same click.
-                .simultaneousGesture(TapGesture().onEnded { setOpen(id, !isOpen) })
+                // Simultaneous, so the List still selects the row on the same click. The
+                // List applies that selection after the tap ends, so `selection` still
+                // says whether the folder was selected before this click.
+                .simultaneousGesture(TapGesture().onEnded {
+                    if selection == .folder(id) { setOpen(id, !isOpen) }
+                })
         }
     }
 
