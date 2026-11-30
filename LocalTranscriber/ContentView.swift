@@ -557,8 +557,6 @@ struct ContentView: View {
         .overlay {
             if showsWaveform {
                 LiveWaveform(recorder: recorder)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 24)
                     .allowsHitTesting(false)
             }
         }
@@ -1156,34 +1154,108 @@ struct ContentView: View {
     }
 }
 
-// The drop area while recording (LTR-98): the capture's level, rolling from right
-// to left, older bars fading. It exists only while shown, so its sampling task
-// stops with it: idle, toggle off, or a transcript open instead of New Transcription.
+// The drop area while recording (LTR-98): each source as a thin flowing line that
+// rolls from right to left, settles on the baseline at both edges and fades toward
+// the left. Microphone and app audio are metered apart; with both, the microphone is
+// wine and app audio taupe, with a small legend. It exists only while shown, so its
+// sampling task stops with it: idle, toggle off, or a transcript open instead.
 private struct LiveWaveform: View {
     let recorder: Recorder
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var history = LevelHistory(capacity: 56)
+    @State private var microphone = LevelHistory(capacity: 48)
+    @State private var app = LevelHistory(capacity: 48)
+    @State private var phase = 0.0
+
+    private struct Line {
+        let values: [Float]
+        let color: Color
+        let width: CGFloat
+        let cycles: Double
+        let phase: Double
+        let echoes: [(amplitude: Double, phase: Double)]
+    }
 
     var body: some View {
-        Canvas { context, size in
-            let values = history.values
-            let step = size.width / CGFloat(values.count)
-            let barWidth = max(step * 0.45, 1.5)
-            for (index, level) in values.enumerated() {
-                let height = max(CGFloat(level) * size.height, 2)
-                let bar = CGRect(x: CGFloat(index) * step + (step - barWidth) / 2, y: (size.height - height) / 2, width: barWidth, height: height)
-                let opacity = 0.2 + 0.8 * Double(index + 1) / Double(values.count)
-                context.fill(Path(roundedRect: bar, cornerRadius: barWidth / 2), with: .color(Theme.emphasis.opacity(opacity)))
+        let appName = recorder.recordingAppName
+        let withMicrophone = recorder.recordingIncludesMicrophone
+        let both = appName != nil && withMicrophone
+        // One source: one wine line with two echoes. Both: a wine and a taupe line,
+        // one echo each, at different cadences so they weave instead of stacking.
+        let echoes: [(amplitude: Double, phase: Double)] = both ? [(0.6, 0.9)] : [(0.62, 0.8), (0.38, -1.1)]
+        var lines: [Line] = []
+        if appName != nil {
+            lines.append(Line(values: app.values, color: both ? Theme.secondaryWave : Theme.emphasis, width: both ? 1.5 : 1.75,
+                              cycles: both ? 2.3 : 3.1, phase: both ? phase * 0.7 + 1.6 : phase, echoes: echoes))
+        }
+        if withMicrophone {
+            lines.append(Line(values: microphone.values, color: Theme.emphasis, width: 1.75, cycles: 3.1, phase: phase, echoes: echoes))
+        }
+
+        return Canvas { context, size in
+            for line in lines {
+                for echo in line.echoes {
+                    Self.stroke(line, amplitude: echo.amplitude, phase: line.phase + echo.phase, width: 0.75, opacity: 0.2, in: &context, size: size)
+                }
+                Self.stroke(line, amplitude: 1, phase: line.phase, width: line.width, opacity: 1, in: &context, size: size)
             }
         }
-        // ~18 Hz; with Reduce Motion a calm 4 Hz step instead of a continuous roll.
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
+        .overlay(alignment: .bottomTrailing) {
+            if both, let appName {
+                HStack(spacing: 10) {
+                    legendItem("Mic", color: Theme.emphasis)
+                    legendItem(appName, color: Theme.secondaryWave)
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.trailing, 14)
+                .padding(.bottom, 6)
+            }
+        }
+        // ~18 Hz with a slow drift; with Reduce Motion a 4 Hz step and no drift.
         .task(id: reduceMotion) {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 250 : 55))
-                history.push(recorder.takeLevel())
+                let levels = recorder.takeLevels()
+                microphone.push(levels.microphone)
+                app.push(levels.app)
+                if !reduceMotion { phase += 0.12 }
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private func legendItem(_ name: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Capsule().fill(color).frame(width: 10, height: 2)
+            Text(name).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    // A smooth curve through the sampled wave: quadratic segments between midpoints.
+    private static func stroke(_ line: Line, amplitude: Double, phase: Double, width: CGFloat, opacity: Double,
+                               in context: inout GraphicsContext, size: CGSize) {
+        let middle = size.height / 2
+        let steps = 96
+        let points = (0...steps).map { step -> CGPoint in
+            let t = Double(step) / Double(steps)
+            let angle = 2 * .pi * line.cycles * t + phase
+            // A second, slower harmonic keeps the carrier from reading as a plain sine.
+            let carrier = (sin(angle) + 0.35 * sin(0.53 * angle + 0.7)) / 1.35
+            let swing = LiveLevel.envelope(line.values, at: t) * amplitude * 0.92 * middle
+            return CGPoint(x: t * size.width, y: middle - swing * carrier)
+        }
+        var path = Path()
+        path.move(to: points[0])
+        for index in 1..<points.count - 1 {
+            let next = points[index + 1]
+            path.addQuadCurve(to: CGPoint(x: (points[index].x + next.x) / 2, y: (points[index].y + next.y) / 2), control: points[index])
+        }
+        path.addLine(to: points[steps])
+        let gradient = Gradient(colors: [line.color.opacity(0.12 * opacity), line.color.opacity(opacity)])
+        context.stroke(path, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: size.width * 0.6, y: 0)),
+                       style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
     }
 }
 

@@ -106,6 +106,9 @@ final class Recorder {
     private var handOff = true
     // What the current or last recording captures, for example "Safari + Microphone".
     private(set) var recordingLabel = ""
+    // The current or last recording's sources, for the live waveform's lines and legend (LTR-98).
+    private(set) var recordingAppName: String?
+    private(set) var recordingIncludesMicrophone = false
 
     private var capture: Capture?
     // Bumped by every Record and by cancel(), so an in-flight start or a late
@@ -157,9 +160,9 @@ final class Recorder {
         }
     }
 
-    // The loudest level (0...1) since the last call; 0 when nothing is captured (LTR-98).
-    func takeLevel() -> Float {
-        capture?.writer.takeLevel() ?? 0
+    // The loudest level (0...1) per source since the last call; silence when nothing is captured (LTR-98).
+    func takeLevels() -> SourceLevels {
+        capture?.writer.takeLevels() ?? SourceLevels()
     }
 
     var canRecord: Bool {
@@ -215,6 +218,8 @@ final class Recorder {
         recordingLabel = [app?.name, withMicrophone ? "Microphone" : nil]
             .compactMap { $0 }
             .joined(separator: " + ")
+        recordingAppName = app?.name
+        recordingIncludesMicrophone = withMicrophone
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         baseName = "Recording \(formatter.string(from: .now)) (\(recordingLabel))"
@@ -644,9 +649,9 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
     private var failure: Error?
     private var lastSound: Date?
     private var observers: [NSObjectProtocol] = []
-    // The loudest level of any source since the UI last read it (LTR-98). A lock, not
+    // The loudest level per source since the UI last read it (LTR-98). A lock, not
     // `queue`, so the UI never waits behind an append.
-    private let pendingLevel = Mutex<Float>(0)
+    private let pendingLevels = Mutex(SourceLevels())
 
     // Tracks in file order, with their channel counts and AAC bit rates.
     init(url: URL, tracks: [(Track, Int, Int)], onFailure: @escaping @Sendable () -> Void) throws {
@@ -665,11 +670,8 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
     var lastSoundAt: Date? { queue.sync { lastSound } }
     var hasFailed: Bool { queue.sync { failure != nil } }
 
-    func takeLevel() -> Float {
-        pendingLevel.withLock { level in
-            defer { level = 0 }
-            return level
-        }
+    func takeLevels() -> SourceLevels {
+        pendingLevels.withLock { $0.take() }
     }
 
     // Records the first failure; the recording then ends early and is saved as
@@ -737,7 +739,7 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
             lastSound = .now
         }
         if let level = Self.level(of: sampleBuffer) {
-            pendingLevel.withLock { $0 = max($0, level) }
+            pendingLevels.withLock { $0.record(level, fromMicrophone: track == .microphone) }
         }
     }
 

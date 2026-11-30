@@ -19,6 +19,8 @@ enum Theme {
     static let rule = color(light: 0xD4C9BD, dark: 0x3A3133, highContrastLight: 0xA89D96, highContrastDark: 0x605855)
     // The one italic brand word and the underline of output links.
     static let emphasis = color(light: 0x762F3D, dark: 0xD7A3AD)
+    // The live waveform's app-audio line beside the wine microphone line (LTR-98): a warm taupe ink.
+    static let secondaryWave = color(light: 0x7C706A, dark: 0xA99E97)
 
     // Folder badge tints (LTR-94): muted, and dark enough in both appearances for a white symbol.
     static func folderTint(_ tint: FolderTint) -> Color {
