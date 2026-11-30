@@ -36,6 +36,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
+    @AppStorage(LiveLevel.preferenceKey) private var showsLiveWaveform = true
 
     var body: some View {
         VStack(spacing: 12) {
@@ -48,6 +49,16 @@ private struct GeneralSettings: View {
                     .labelsHidden()
                     .fixedSize()
                     .onChange(of: appearance) { AppAppearance.apply() }
+                }
+            }
+
+            SettingsCard {
+                let title = "Show Live Waveform While Recording"
+                SettingRow(symbol: "waveform.path", title: title, labelsControl: true) {
+                    Toggle(title, isOn: $showsLiveWaveform)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
                 }
             }
         }

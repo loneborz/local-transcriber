@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
+import Synchronization
 import os
 
 enum RecorderError: LocalizedError {
@@ -154,6 +155,11 @@ final class Recorder {
         case .finishing: .finishing
         case .idle: unsavedRecording != nil ? .unsaved : failedStaging != nil ? .failed : nil
         }
+    }
+
+    // The loudest level (0...1) since the last call; 0 when nothing is captured (LTR-98).
+    func takeLevel() -> Float {
+        capture?.writer.takeLevel() ?? 0
     }
 
     var canRecord: Bool {
@@ -638,6 +644,9 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
     private var failure: Error?
     private var lastSound: Date?
     private var observers: [NSObjectProtocol] = []
+    // The loudest level of any source since the UI last read it (LTR-98). A lock, not
+    // `queue`, so the UI never waits behind an append.
+    private let pendingLevel = Mutex<Float>(0)
 
     // Tracks in file order, with their channel counts and AAC bit rates.
     init(url: URL, tracks: [(Track, Int, Int)], onFailure: @escaping @Sendable () -> Void) throws {
@@ -655,6 +664,13 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
 
     var lastSoundAt: Date? { queue.sync { lastSound } }
     var hasFailed: Bool { queue.sync { failure != nil } }
+
+    func takeLevel() -> Float {
+        pendingLevel.withLock { level in
+            defer { level = 0 }
+            return level
+        }
+    }
 
     // Records the first failure; the recording then ends early and is saved as
     // incomplete with what was written.
@@ -719,6 +735,35 @@ nonisolated final class AudioTrackWriter: NSObject, SCStreamOutput, SCStreamDele
         }
         if Self.containsSound(sampleBuffer) {
             lastSound = .now
+        }
+        if let level = Self.level(of: sampleBuffer) {
+            pendingLevel.withLock { $0 = max($0, level) }
+        }
+    }
+
+    // One normalized RMS level from the samples already received: 32-bit float or
+    // 16-bit integer PCM, any channel layout. Other formats are not metered.
+    private static func level(of sampleBuffer: CMSampleBuffer) -> Float? {
+        guard let format = sampleBuffer.formatDescription?.audioStreamBasicDescription,
+              format.mFormatID == kAudioFormatLinearPCM else { return nil }
+        let isFloat = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        guard isFloat ? format.mBitsPerChannel == 32 : format.mBitsPerChannel == 16 else { return nil }
+        return try? sampleBuffer.withAudioBufferList { buffers, _ in
+            var sum: Float = 0
+            var count = 0
+            for buffer in buffers {
+                guard let data = buffer.mData else { continue }
+                if isFloat {
+                    let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(buffer.mDataByteSize) / 4)
+                    for sample in samples { sum += sample * sample }
+                    count += samples.count
+                } else {
+                    let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Int16.self), count: Int(buffer.mDataByteSize) / 2)
+                    for sample in samples { let value = Float(sample) / 32_768; sum += value * value }
+                    count += samples.count
+                }
+            }
+            return LiveLevel.normalized(rms: LiveLevel.rms(sumOfSquares: sum, count: count))
         }
     }
 
