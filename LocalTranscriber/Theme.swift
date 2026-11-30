@@ -20,6 +20,21 @@ enum Theme {
     // The one italic brand word and the underline of output links.
     static let emphasis = color(light: 0x762F3D, dark: 0xD7A3AD)
 
+    // Folder badge tints (LTR-94): muted, and dark enough in both appearances for a white symbol.
+    static func folderTint(_ tint: FolderTint) -> Color {
+        switch tint {
+        case .graphite: color(light: 0x5E5A57, dark: 0x77716C)
+        case .wine: color(light: 0x762F3D, dark: 0x9A4757)
+        case .clay: color(light: 0x9C5338, dark: 0xA9603F)
+        case .ochre: color(light: 0x95711F, dark: 0x9C7A2C)
+        case .olive: color(light: 0x666C2E, dark: 0x787F3B)
+        case .sage: color(light: 0x4F7259, dark: 0x5C8468)
+        case .teal: color(light: 0x2C6D71, dark: 0x377F83)
+        case .slate: color(light: 0x475D80, dark: 0x5770A0)
+        case .plum: color(light: 0x6A4675, dark: 0x7F578B)
+        }
+    }
+
     private static func color(light: UInt32, dark: UInt32, highContrastLight: UInt32? = nil, highContrastDark: UInt32? = nil) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {

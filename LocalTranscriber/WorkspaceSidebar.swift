@@ -37,6 +37,7 @@ enum LibraryRequest {
     case newFolder(moving: LibraryTranscript?)
     case trash(LibraryTranscript)
     case renameFolder(LibraryFolder)
+    case editFolderIcon(LibraryFolder)
     case trashFolder(LibraryFolder)
 }
 
@@ -75,6 +76,8 @@ struct WorkspaceSidebar: View {
     @State private var expandedFolders = Set(UserDefaults.standard.stringArray(forKey: Self.expandedFoldersKey) ?? [])
     static let collapsedFoldersKey = "sidebarCollapsedFolders"
     static let expandedFoldersKey = "sidebarExpandedFolders"
+    // Folder icons (LTR-94), stored in the app's preferences; any window's change shows here.
+    @AppStorage(FolderIconStore.defaultsKey) private var iconData = Data()
     @State private var archiveExpanded = false
     // The folder a drag is currently over, for the quiet highlight.
     @State private var dropTarget: String?
@@ -231,7 +234,9 @@ struct WorkspaceSidebar: View {
             }
             ForEach(group.entries) { row($0, showsFolder: false, tag: .transcript($0.id)) }
         } label: {
-            folderLabel(group.folder)
+            folderLabel(group.folder, icon: library.folder.flatMap {
+                FolderIconStore(data: iconData).icon(for: group.folder.url, in: $0)
+            })
                 .tag(SidebarSelection.folder(id))
                 // Simultaneous, so the List still selects the row on the same click.
                 .simultaneousGesture(TapGesture().onEnded { setOpen(id, !isOpen) })
@@ -248,8 +253,8 @@ struct WorkspaceSidebar: View {
         }
     }
 
-    private func folderLabel(_ folder: LibraryFolder) -> some View {
-        Label(folder.name, systemImage: "folder")
+    private func folderLabel(_ folder: LibraryFolder, icon: FolderIcon?) -> some View {
+        Label { Text(folder.name) } icon: { FolderBadge(icon: icon) }
             .font(.callout)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -272,19 +277,16 @@ struct WorkspaceSidebar: View {
             } isTargeted: { targeted in
                 if targeted { dropTarget = folder.id } else if dropTarget == folder.id { dropTarget = nil }
             }
-            .contextMenu { folderMenu(folder) }
+            .contextMenu {
+                Button("Rename Folder…") { onRequest(.renameFolder(folder)) }
+                Button("Edit Icon…") { onRequest(.editFolderIcon(folder)) }
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder.url])
+                }
+                Divider()
+                Button("Move to Trash…", role: .destructive) { onRequest(.trashFolder(folder)) }
+            }
     }
-
-    @ViewBuilder
-    private func folderMenu(_ folder: LibraryFolder) -> some View {
-        Button("Rename Folder…") { onRequest(.renameFolder(folder)) }
-        Button("Reveal in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([folder.url])
-        }
-        Divider()
-        Button("Move to Trash…", role: .destructive) { onRequest(.trashFolder(folder)) }
-    }
-
 
     @ViewBuilder
     private func entryMenu(_ item: LibraryTranscript) -> some View {
