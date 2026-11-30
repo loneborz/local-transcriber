@@ -1,7 +1,7 @@
 import XCTest
 @testable import TranscriptCore
 
-// LTR-98: the live waveform's level normalization and its fixed-size history.
+// LTR-98: the live waveform's level normalization, per-source metering, history and envelope.
 final class LiveLevelTests: XCTestCase {
     func testNormalizationMapsDecibelsOntoZeroToOne() {
         XCTAssertEqual(LiveLevel.normalized(rms: 1), 1)
@@ -31,6 +31,47 @@ final class LiveLevelTests: XCTestCase {
         history.push(0.4) // wraps: the oldest value drops out
         XCTAssertEqual(history.values, [0.2, 0.3, 0.4])
         XCTAssertEqual(history.capacity, 3)
+    }
+
+    func testSourcesAreMeteredIndependently() {
+        var levels = SourceLevels()
+        levels.record(0.8, fromMicrophone: false) // app audio while the mic is silent
+        levels.record(0.3, fromMicrophone: false)
+        XCTAssertEqual(levels, SourceLevels(microphone: 0, app: 0.8))
+        levels.record(0.5, fromMicrophone: true)
+        XCTAssertEqual(levels, SourceLevels(microphone: 0.5, app: 0.8))
+        XCTAssertEqual(levels.take(), SourceLevels(microphone: 0.5, app: 0.8))
+        XCTAssertEqual(levels, SourceLevels()) // taking starts again from silence
+        levels.record(0.6, fromMicrophone: true) // the mic while app audio is silent
+        XCTAssertEqual(levels.take(), SourceLevels(microphone: 0.6, app: 0))
+    }
+
+    func testEachSourceFeedsItsOwnHistory() {
+        var microphone = LevelHistory(capacity: 2)
+        var app = LevelHistory(capacity: 2)
+        for levels in [SourceLevels(microphone: 0, app: 0.7), SourceLevels(microphone: 0, app: 0.9)] {
+            microphone.push(levels.microphone)
+            app.push(levels.app)
+        }
+        XCTAssertEqual(microphone.values, [0, 0])
+        XCTAssertEqual(app.values, [0.7, 0.9])
+    }
+
+    func testEnvelopeTapersToTheBaselineAtBothEdges() {
+        XCTAssertEqual(LiveLevel.taper(0), 0)
+        XCTAssertEqual(LiveLevel.taper(1), 0)
+        XCTAssertEqual(LiveLevel.taper(0.5), 1)
+        XCTAssertLessThan(LiveLevel.taper(0.05), LiveLevel.taper(0.1))
+        let loud = [Float](repeating: 1, count: 8)
+        XCTAssertEqual(LiveLevel.envelope(loud, at: 0), 0)
+        XCTAssertEqual(LiveLevel.envelope(loud, at: 1), 0)
+        XCTAssertEqual(LiveLevel.envelope(loud, at: 0.5), 1, accuracy: 0.0001)
+        XCTAssertEqual(LiveLevel.envelope([0, 1, 0], at: 0.5), 1, accuracy: 0.0001)
+        // Between samples the envelope eases, never overshooting either neighbour.
+        let between = LiveLevel.envelope([0, 0, 1, 1], at: 0.5)
+        XCTAssertEqual(between, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LiveLevel.envelope([], at: 0.5), 0)
+        XCTAssertEqual(LiveLevel.envelope([1], at: 0.5), 0)
     }
 
     func testHistoryClampsValues() {
