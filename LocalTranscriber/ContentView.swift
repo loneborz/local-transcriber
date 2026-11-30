@@ -71,6 +71,7 @@ struct ContentView: View {
     @State private var autoOpen = ReviewAutoOpen()
     // Read only here: Settings > Models is the one place that changes it.
     @AppStorage(TranscriptionEngine.preferenceKey) private var engine = TranscriptionEngine.appleSpeech
+    @AppStorage(LiveLevel.preferenceKey) private var showsLiveWaveform = true
     @Environment(\.openSettings) private var openSettings
     @Binding private var settingsPage: SettingsPage
 
@@ -531,6 +532,8 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // Hidden, not removed, under the waveform: the card keeps its size (LTR-98).
+            .opacity(showsWaveform ? 0 : 1)
             .padding(.vertical, 20)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
@@ -550,6 +553,15 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .disabled(!recorder.isIdle)
+        // Outside the disabled button, so it is not dimmed with it.
+        .overlay {
+            if showsWaveform {
+                LiveWaveform(recorder: recorder)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 24)
+                    .allowsHitTesting(false)
+            }
+        }
         .accessibilityLabel("Choose files")
         .accessibilityHint("Or drop media, or press Command V to paste a media file")
     }
@@ -686,6 +698,8 @@ struct ContentView: View {
     private var isRecording: Bool {
         if case .recording = recorder.state { true } else { false }
     }
+
+    private var showsWaveform: Bool { showsLiveWaveform && isRecording }
 
     private var appPicker: some View {
         Picker("App audio", selection: $recorder.selectedAppID) {
@@ -1139,6 +1153,37 @@ struct ContentView: View {
             job.savedTranscriptURL = nil
             notice = error.localizedDescription
         }
+    }
+}
+
+// The drop area while recording (LTR-98): the capture's level, rolling from right
+// to left, older bars fading. It exists only while shown, so its sampling task
+// stops with it: idle, toggle off, or a transcript open instead of New Transcription.
+private struct LiveWaveform: View {
+    let recorder: Recorder
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var history = LevelHistory(capacity: 56)
+
+    var body: some View {
+        Canvas { context, size in
+            let values = history.values
+            let step = size.width / CGFloat(values.count)
+            let barWidth = max(step * 0.45, 1.5)
+            for (index, level) in values.enumerated() {
+                let height = max(CGFloat(level) * size.height, 2)
+                let bar = CGRect(x: CGFloat(index) * step + (step - barWidth) / 2, y: (size.height - height) / 2, width: barWidth, height: height)
+                let opacity = 0.2 + 0.8 * Double(index + 1) / Double(values.count)
+                context.fill(Path(roundedRect: bar, cornerRadius: barWidth / 2), with: .color(Theme.emphasis.opacity(opacity)))
+            }
+        }
+        // ~18 Hz; with Reduce Motion a calm 4 Hz step instead of a continuous roll.
+        .task(id: reduceMotion) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 250 : 55))
+                history.push(recorder.takeLevel())
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
