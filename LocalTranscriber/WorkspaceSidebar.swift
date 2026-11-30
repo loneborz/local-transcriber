@@ -89,20 +89,8 @@ struct WorkspaceSidebar: View {
         List(selection: $selection) {
             // The New Transcription workspace, as a row: the List selects it while
             // that workspace is shown, and choosing it goes through the same rule.
-            HStack(spacing: 6) {
-                Label("Transcribe", systemImage: "waveform")
-                Spacer(minLength: 0)
-                if isRecording {
-                    Image(systemName: "circle.fill")
-                        .font(.system(size: 6))
-                        .foregroundStyle(.red)
-                        .accessibilityHidden(true)
-                }
-            }
-            .font(.callout)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(isRecording ? "Recording" : "")
-            .tag(SidebarSelection.newTranscription)
+            TranscribeRow(isActive: selection == .newTranscription, isRecording: isRecording)
+                .tag(SidebarSelection.newTranscription)
 
             if let recordingBanner {
                 Section("Recording") {
@@ -146,21 +134,21 @@ struct WorkspaceSidebar: View {
                 Section {
                     ForEach(sections.folders, id: \.folder.id) { folderRow($0) }
                 } header: {
-                    // The action right after the title, so it reads as "new folder".
+                    // The section's action at the trailing edge, quiet like the header (LTR-96).
                     HStack(spacing: 8) {
                         Text("Folders")
+                        Spacer(minLength: 0)
                         Button { onRequest(.newFolder(moving: nil)) } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 16))
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
                                 // A 24 pt target around the small symbol.
                                 .frame(width: 24, height: 24)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(.secondary)
                         .help("New Folder")
                         .accessibilityLabel("New Folder")
-                        Spacer(minLength: 0)
                     }
                     // The sidebar reads a section header as one heading, so the button is also
                     // offered as the heading's action (and as File › New Folder…, ⇧⌘N).
@@ -356,6 +344,67 @@ struct WorkspaceSidebar: View {
                 "Transcripts saved in this folder appear here."
             }
         }
+    }
+}
+
+// Transcribe as a calm navigation item (LTR-96): a faint accent pill while New
+// Transcription is shown, a hover fill otherwise. The List still selects the row
+// (click, arrow keys, VoiceOver); its full accent highlight is covered by the sidebar
+// ground, drawn over the row's whole selection area.
+private struct TranscribeRow: View {
+    let isActive: Bool
+    let isRecording: Bool
+    @State private var isHovered = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    // ponytail: the native selection area around the row's content, measured at the
+    // default sidebar icon size (pill x 10–180 around content x 25–173, 8 pt above and
+    // below). A larger system sidebar size may show the native highlight's edges.
+    private static let pillInsets = EdgeInsets(top: -8, leading: -15, bottom: -8, trailing: -7)
+    private static let coverInsets = EdgeInsets(top: -9, leading: -18, bottom: -9, trailing: -10)
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label {
+                Text("Transcribe")
+                    .fontWeight(isActive ? .semibold : .regular)
+            } icon: {
+                Image(systemName: "waveform")
+                    .foregroundStyle(Color.accentColor)
+            }
+            Spacer(minLength: 0)
+            if isRecording {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 6))
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.callout)
+        // The row's own colour also on the selected row, which would turn it white.
+        .foregroundStyle(Color(nsColor: .labelColor))
+        .background {
+            ZStack {
+                Theme.sidebar.padding(Self.coverInsets)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(fill)
+                    .overlay {
+                        if isActive && contrast == .increased {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.accentColor, lineWidth: 1)
+                        }
+                    }
+                    .padding(Self.pillInsets)
+            }
+        }
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isRecording ? "Recording" : "")
+    }
+
+    private var fill: Color {
+        if isActive { return Color.accentColor.opacity(contrast == .increased ? 0.24 : 0.15) }
+        return isHovered ? Color.primary.opacity(0.06) : .clear
     }
 }
 
