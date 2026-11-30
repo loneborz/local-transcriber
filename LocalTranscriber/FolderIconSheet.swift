@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 // What the folder sheet is for (LTR-94): a new folder (optionally moving a
@@ -57,9 +56,9 @@ struct FolderIconSheet: View {
     @State private var name = ""
     @State private var kind: Kind
     @State private var symbol: String
-    @State private var emojiText: String
+    @State private var emojiText: String    // the chosen emoji ("" while none)
+    @State private var otherText: String    // the Other field; "" after a grid pick
     @State private var tint: FolderTint
-    @FocusState private var emojiFocused: Bool
 
     private enum Kind: String, CaseIterable { case none = "None", symbol = "Symbol", emoji = "Emoji" }
 
@@ -75,6 +74,7 @@ struct FolderIconSheet: View {
         _kind = State(initialValue: kind)
         _symbol = State(initialValue: symbol)
         _emojiText = State(initialValue: emoji)
+        _otherText = State(initialValue: FolderIconChoices.emojis.contains(emoji) ? "" : emoji)
         _tint = State(initialValue: initial?.tint ?? .slate)
     }
 
@@ -124,22 +124,8 @@ struct FolderIconSheet: View {
             case .symbol:
                 symbolGrid
             case .emoji:
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        TextField("Emoji", text: $emojiText)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 120)
-                            .focused($emojiFocused)
-                        Button(action: showEmojiPicker) {
-                            Image(systemName: "face.smiling")
-                        }
-                        .help("Show Emoji & Symbols (Control-Command-Space)")
-                        .accessibilityLabel("Show Emoji Picker")
-                    }
-                    Text("Choose one emoji in the Emoji & Symbols window, or type or paste it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                emojiGrid
+                otherField
             }
             if kind != .none { tintRow }
             Text("Saved by LocalScript, not in the folder. Renaming the folder in Finder resets its icon.")
@@ -159,31 +145,6 @@ struct FolderIconSheet: View {
         }
         .padding(20)
         .frame(width: 440)
-        // Choosing Emoji opens the system picker (LTR-97); the sheet opening on an
-        // emoji icon does not, because onChange skips the initial value.
-        .onChange(of: kind) { _, new in
-            if new == .emoji { showEmojiPicker() }
-        }
-    }
-
-    // The Character Viewer types into the first responder, so the field takes focus
-    // first: on the next turn, when a field just shown by choosing Emoji exists.
-    private func showEmojiPicker() {
-        Task { @MainActor in
-            emojiFocused = true
-            // ponytail: a fixed wait for the focus to land; a focus callback if it ever misses.
-            try? await Task.sleep(for: .milliseconds(100))
-            // The call toggles the viewer, so an open one is left open.
-            if !Self.characterViewerIsOpen { NSApp.orderFrontCharacterPalette(nil) }
-        }
-    }
-
-    private static var characterViewerIsOpen: Bool {
-        let owners = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.CharacterPaletteIM").map(\.processIdentifier))
-        guard !owners.isEmpty,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        else { return false }
-        return windows.contains { ($0[kCGWindowOwnerPID as String] as? pid_t).map(owners.contains) ?? false }
     }
 
     private var symbolGrid: some View {
@@ -204,6 +165,50 @@ struct FolderIconSheet: View {
                 .accessibilityLabel(name.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " "))
                 .accessibilityAddTraits(symbol == name ? .isSelected : [])
             }
+        }
+    }
+
+    // Inline like the symbols (LTR-97); a pick clears the Other field.
+    private var emojiGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 6), count: 10), spacing: 6) {
+            ForEach(FolderIconChoices.emojis, id: \.self) { emoji in
+                Button {
+                    otherText = ""
+                    emojiText = emoji
+                } label: {
+                    Text(emoji)
+                        .font(.system(size: 17))
+                        .frame(width: 30, height: 30)
+                        .background(emojiText == emoji ? Theme.folderTint(tint).opacity(0.22) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(emojiText == emoji ? Theme.folderTint(tint) : .clear, lineWidth: 1.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(emojiText == emoji ? .isSelected : [])
+            }
+        }
+    }
+
+    // Any emoji outside the grid: typed, pasted or from the system emoji input. Only
+    // one emoji is kept, the one just added, so the field always matches the badge.
+    private var otherField: some View {
+        let binding = Binding<String>(
+            get: { otherText },
+            set: { new in
+                let added = new.hasPrefix(otherText) ? String(new.dropFirst(otherText.count)) : new
+                let emoji = FolderIconChoices.emoji(from: added) ?? FolderIconChoices.emoji(from: new)
+                otherText = emoji ?? new
+                emojiText = emoji ?? ""
+            })
+        return HStack(spacing: 8) {
+            Text("Other").foregroundStyle(.secondary)
+            TextField("Other", text: binding, prompt: Text("Type or paste an emoji"))
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                .frame(width: 180)
+                .help("Type or paste one emoji, or press Control-Command-Space for Emoji & Symbols.")
         }
     }
 
