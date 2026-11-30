@@ -94,7 +94,9 @@ struct ContentView: View {
                 queue: queue,
                 jobs: queue.jobs,
                 processing: processingActions,
-                recordingBanner: recorder.isIdle ? nil : AnyView(recordingStatus),
+                isRecording: !recorder.isIdle,
+                // Not beside the composer, which has the full controls (LTR-95).
+                recordingBanner: recorder.isIdle || selectedTranscript == nil ? nil : AnyView(sidebarRecordingStatus),
                 library: library,
                 destination: destination.status,
                 selection: sidebarSelection,
@@ -463,7 +465,10 @@ struct ContentView: View {
             .surface()
             .frame(maxWidth: 480)
 
-            if hasMessages {
+            // Beside the drop area and while recording it keeps a line for the bookmark
+            // confirmation, so neither Record nor the first bookmark moves anything (LTR-95).
+            // The taller language question shows only real messages, to fit the minimum height.
+            if queue.pending.isEmpty || !recorder.isIdle || hasMessages {
                 messages(alignment: .center)
                     .multilineTextAlignment(.center)
             }
@@ -727,7 +732,8 @@ struct ContentView: View {
         }
     }
 
-    // One row, in the composer's record toolbar and in the sidebar's Recording section.
+    // The composer's record toolbar while recording; the sidebar shows a compact form
+    // only while another view is shown (LTR-95).
     @ViewBuilder
     private var recordingStatus: some View {
         switch recorder.state {
@@ -759,10 +765,12 @@ struct ContentView: View {
                 Button {
                     recorder.addBookmark()
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: recorder.lastBookmark == nil ? "bookmark" : "bookmark.fill")
-                        if let count = recorder.bookmarks?.bookmarks.count, count > 0 {
-                            Text("\(count)").monospacedDigit()
+                    recordingButtonLabel {
+                        HStack(spacing: 3) {
+                            Image(systemName: recorder.lastBookmark == nil ? "bookmark" : "bookmark.fill")
+                            if let count = recorder.bookmarks?.bookmarks.count, count > 0 {
+                                Text("\(count)").monospacedDigit()
+                            }
                         }
                     }
                 }
@@ -775,7 +783,7 @@ struct ContentView: View {
                 Button {
                     Task { await recorder.stop() }
                 } label: {
-                    Image(systemName: "stop.fill")
+                    recordingButtonLabel { Image(systemName: "stop.fill") }
                 }
                 .buttonStyle(.bordered)
                 .fixedSize()
@@ -794,18 +802,70 @@ struct ContentView: View {
         }
     }
 
+    // Bookmark and Stop share one size: each label lies over the widest Bookmark
+    // label (count 99), centred (LTR-95).
+    private func recordingButtonLabel(@ViewBuilder _ content: () -> some View) -> some View {
+        ZStack {
+            HStack(spacing: 3) {
+                Image(systemName: "bookmark.fill")
+                Text("99").monospacedDigit()
+            }
+            .hidden()
+            content()
+        }
+    }
+
+    // The sidebar's compact status while another view is shown (LTR-95): the dot and
+    // time lead back to New Transcription, Stop is the composer's Stop.
+    @ViewBuilder
+    private var sidebarRecordingStatus: some View {
+        if case .recording(let since) = recorder.state {
+            HStack(spacing: 6) {
+                Button { sidebarSelection.wrappedValue = .newTranscription } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 8))
+                            .foregroundStyle(.red)
+                        Text(since, style: .timer)
+                            .monospacedDigit()
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Show New Transcription")
+                .accessibilityLabel("Show New Transcription")
+                Button {
+                    Task { await recorder.stop() }
+                } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .help("Stop Recording")
+                .accessibilityLabel("Stop Recording")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Recording")
+        } else {
+            recordingStatus
+        }
+    }
+
     @ViewBuilder
     private var recorderMessages: some View {
+        // First and always there (blank until a bookmark), so it never moves the surface.
+        Text(recorder.lastBookmark?.label ?? " ")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(recorder.lastBookmark == nil)
+
         if let warning = recorder.silenceWarning {
             Text(warning)
                 .font(.caption)
                 .foregroundStyle(.orange)
-        }
-
-        if let bookmark = recorder.lastBookmark {
-            Text(bookmark.label)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
         }
 
         if let interruption = recorder.interruption {
