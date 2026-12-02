@@ -22,6 +22,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 <script>
   // Light unless the visitor explicitly saved dark. The OS appearance is ignored.
@@ -42,7 +43,7 @@
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="nav">
-  <div class="wrap nav-inner">
+  <div class="nav-inner" id="nav">
     <a class="brand" href="/">
       <svg class="mark" viewBox="0 0 66 52" width="24" height="19" aria-hidden="true" focusable="false">
         <rect x="0" y="19" width="6" height="14" rx="3"/>
@@ -55,18 +56,21 @@
       </svg>
       Local Transcriber
     </a>
-    <nav class="nav-links" aria-label="Sections">
+    <nav class="nav-links" id="nav-links" aria-label="Site">
       <a href="/#how">How it works</a>
       <a href="/#output">Output</a>
       <a href="/#local">Local and network</a>
       <a href="/#download">Download</a>
-    </nav>
-    <div class="nav-tools">
       <a class="nav-gh" href="/">Home</a>
       <a class="nav-gh" href="https://github.com/loneborz/local-transcriber" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </nav>
+    <div class="nav-tools">
       <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme">
         <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 3.2v1.9M12 18.9v1.9M3.2 12h1.9M18.9 12h1.9M5.8 5.8l1.3 1.3M16.9 16.9l1.3 1.3M5.8 18.2l1.3-1.3M16.9 7.1l1.3-1.3"/></svg>
         <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18.6 14.8A7.4 7.4 0 1 1 9.2 5.4a6 6 0 0 0 9.4 9.4z"/></svg>
+      </button>
+      <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="nav-links" aria-label="Open navigation">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path data-menu-icon d="M4 8h16M4 16h16"/></svg>
       </button>
     </div>
   </div>
@@ -186,6 +190,20 @@
       sync();
     });
     sync();
+
+    // Compact navigation: the pill opens into one surface with every link.
+    var nav = document.getElementById("nav");
+    var menu = document.querySelector("[data-menu-toggle]");
+    var icon = document.querySelector("[data-menu-icon]");
+    function setMenu(open) {
+      nav.classList.toggle("open", open);
+      menu.setAttribute("aria-expanded", open ? "true" : "false");
+      menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+      icon.setAttribute("d", open ? "M6 6l12 12M18 6 6 18" : "M4 8h16M4 16h16");
+    }
+    menu.addEventListener("click", function () { setMenu(!nav.classList.contains("open")); });
+    document.getElementById("nav-links").addEventListener("click", function (e) { if (e.target.closest("a")) setMenu(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") setMenu(false); });
   })();
 </script>
 
